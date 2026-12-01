@@ -1,0 +1,22 @@
+{
+  "mcpServers": {
+    "figweft-drawio": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/live-server.mjs"
+      ]
+    },
+    "figweft-file": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/server.mjs"
+      ]
+    },
+    "figweft-ppt": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/powerpoint-server.mjs"
+      ]
+    }
+  }
+}

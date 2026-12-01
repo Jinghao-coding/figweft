@@ -1,0 +1,4 @@
+interface:
+  display_name: "Scientific Figure Designer"
+  short_description: "Plan clean editable scientific figures for either backend"
+  default_prompt: "Use $design-scientific-figure to plan an editable scientific figure, draw in efficient batches, and refine it from rendered evidence."

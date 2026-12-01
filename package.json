@@ -1,0 +1,22 @@
+{
+  "name": "figweft",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Validation helpers for the FigWeft Codex plugin marketplace.",
+  "type": "module",
+  "scripts": {
+    "check": "node --check scripts/drawio-path.mjs && node --check scripts/live-server.mjs && node --check scripts/server.mjs && node --check scripts/powerpoint-server.mjs && node --check scripts/officejs-bridge.mjs && node --check scripts/officejs-setup.mjs && node --check officejs/taskpane.js && node --check tests/compile-python.mjs && node --check tests/platform-compat-smoke.mjs && node tests/compile-python.mjs && node tests/validate-repo.mjs",
+    "test": "node --run check && node tests/smoke-test.mjs && node --test tests/adaptive-planner-test.mjs tests/adaptive-mcp-test.mjs && node tests/drawio-performance-test.mjs && node tests/powerpoint-performance-test.mjs && node tests/officejs-bridge-smoke.mjs && node tests/focus-policy-smoke.mjs && node tests/platform-compat-smoke.mjs && node tests/wps-reliability-smoke.mjs",
+    "officejs:status": "node scripts/officejs-setup.mjs status",
+    "officejs:prepare": "node scripts/officejs-setup.mjs prepare",
+    "officejs:sideload": "node scripts/officejs-setup.mjs sideload",
+    "doctor": "node scripts/figweft.mjs doctor"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "MIT",
+  "bin": {
+    "figweft": "./scripts/figweft.mjs"
+  }
+}

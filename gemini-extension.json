@@ -1,0 +1,25 @@
+{
+  "name": "figweft",
+  "version": "2.0.0",
+  "description": "Design or recreate editable scientific figures in draw.io, PowerPoint, or WPS with bounded batch drawing, adaptive module routing, and model feedback at quality checkpoints.",
+  "mcpServers": {
+    "figweft-drawio": {
+      "command": "node",
+      "args": [
+        "${extensionPath}/scripts/live-server.mjs"
+      ]
+    },
+    "figweft-file": {
+      "command": "node",
+      "args": [
+        "${extensionPath}/scripts/server.mjs"
+      ]
+    },
+    "figweft-ppt": {
+      "command": "node",
+      "args": [
+        "${extensionPath}/scripts/powerpoint-server.mjs"
+      ]
+    }
+  }
+}

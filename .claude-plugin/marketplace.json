@@ -1,0 +1,17 @@
+{
+  "name": "figweft",
+  "owner": {
+    "name": "Jinghao-coding",
+    "url": "https://github.com/Jinghao-coding"
+  },
+  "plugins": [
+    {
+      "name": "figweft",
+      "source": "./",
+      "description": "Design or recreate editable scientific figures in draw.io, PowerPoint, or WPS with bounded batch drawing, adaptive module routing, and model feedback at quality checkpoints."
+    }
+  ],
+  "metadata": {
+    "description": "Local scientific figure editing in draw.io, PowerPoint and WPS."
+  }
+}
