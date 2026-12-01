@@ -321,8 +321,8 @@
         family("text_box", "ShapeCollection.addTextBox", supports("1.4"), ["titles", "labels", "captions"]),
         family("auto_shape", "ShapeCollection.addGeometricShape", supports("1.4"), ["panels", "symbols", "flowchart nodes"]),
         family("free_line_or_arrow", "ShapeCollection.addLine plus editable arrowhead geometry", supports("1.10"), ["axes", "ticks", "straight arrows"], { implementation: "geometry_backed_arrow" }),
-        family("attached_connector", "Editable routed line group", false, ["relationships"], { fallback_available: true, implementation: "geometry_backed_not_site_attached" }),
-        family("table", "ShapeCollection.addTable", supports("1.8"), ["native editable tables"]),
+        family("attached_connector", "Editable routed line group", false, ["relationships"], { fallback_available: supports("1.10"), implementation: "geometry_backed_not_site_attached", follows_figweft_move_resize_align_distribute: supports("1.10"), follows_manual_drag: false }),
+        family("table", "ShapeCollection.addTable", supports("1.8"), ["native editable tables"], { edit_cell_text: supports("1.8"), edit_cell_style: supports("1.9") }),
         family("chart", "Editable shape composite", false, ["regular charts when live visibility is more important than embedded chart data"], { fallback_available: true, implementation: "editable_shape_composite" }),
         family("picture_or_svg", "GeometricShape fill.setImage", supports("1.8"), ["atomic microscopy or texture fields"]),
         family("duplicate", "Reconstruction from FigWeft tags", false, ["basic tagged text and geometric shapes"], { fallback_available: true }),
@@ -334,10 +334,31 @@
         family("figure_audit", "Live object inventory plus deterministic geometry audit", true, ["bounds", "text fit", "atomic raster declarations"]),
       ],
       auto_shapes: ["rectangle", "rounded_rectangle", "ellipse", "triangle", "diamond", "hexagon", "right_arrow", "left_right_arrow", "flowchart_process", "flowchart_decision", "flowchart_terminator", "cloud", "brace_pair"].map((plugin_name) => ({ plugin_name, officejs_name: titleCaseEnum(plugin_name) })),
-      connector_types: ["straight", "elbow", "curve"],
+      connector_types: supports("1.10") ? ["straight", "elbow"] : [],
       arrowhead_styles: ["none", "open", "triangle", "stealth", "diamond", "oval"],
       pacing_modes: ["per_object", "checkpoint", "fast"],
     };
+  }
+
+  async function textBearingShapes(context, shapes) {
+    const result = new Set(shapes.filter(shape => ["TextBox", "GeometricShape"].includes(String(shape.type))));
+    const placeholders = shapes.filter(shape => String(shape.type) === "Placeholder");
+    if (!placeholders.length || !supports("1.8")) return result;
+    if (supports("1.10")) {
+      const frames = placeholders.map(shape => shape.getTextFrameOrNullObject());
+      for (const frame of frames) frame.load("isNullObject");
+      await context.sync();
+      placeholders.forEach((shape, index) => { if (!frames[index].isNullObject) result.add(shape); });
+    } else {
+      for (const shape of placeholders) shape.placeholderFormat.load("type,containedType");
+      await context.sync();
+      for (const shape of placeholders) {
+        const { containedType, type } = shape.placeholderFormat;
+        if (["TextBox", "GeometricShape"].includes(containedType) ||
+            (!containedType && ["Title", "CenterTitle", "Subtitle", "Body", "VerticalTitle", "VerticalBody", "Content", "VerticalContent", "Footer", "Header", "Date", "SlideNumber"].includes(type))) result.add(shape);
+      }
+    }
+    return result;
   }
 
   async function inspectAction(args) {
@@ -357,12 +378,16 @@
       for (let slideIndex = 0; slideIndex < maxSlides; slideIndex += 1) {
         const slide = slides.items[slideIndex];
         const shapes = slide.shapes.items.slice(0, Number(args.max_shapes_per_slide || 200));
+        const textShapes = await textBearingShapes(context, shapes);
+        const bindings = await loadBindings(context, shapes);
+        const strokeShapes = new Set(args.include_line_styles ? shapes.filter((item) => textShapes.has(item) || String(item.type) === "Line") : []);
+        for (const shape of strokeShapes) shape.lineFormat.load("weight,color,dashStyle,visible");
         if (args.include_text !== false) {
-          for (const shape of shapes.filter((item) => ["TextBox", "GeometricShape"].includes(String(item.type)))) {
+          for (const shape of textShapes) {
             shape.textFrame.load("hasText,textRange/text,textRange/font/size");
           }
-          await context.sync();
         }
+        if (args.include_text !== false || strokeShapes.size) await context.sync();
         inventories.push({
           slide_index: slideIndex + 1,
           slide_id: slide.id,
@@ -375,8 +400,11 @@
             top: shape.top,
             width: shape.width,
             height: shape.height,
-            text: args.include_text !== false && shape.textFrame?.hasText ? shape.textFrame.textRange.text : undefined,
-            font_size: args.include_text !== false && shape.textFrame?.hasText ? shape.textFrame.textRange.font.size : undefined,
+            connections: bindings.has(shape) ? connectionSummary(bindings.get(shape), slide.shapes.items) : undefined,
+            text: args.include_text !== false && textShapes.has(shape) && shape.textFrame.hasText ? shape.textFrame.textRange.text : undefined,
+            font_size: args.include_text !== false && textShapes.has(shape) && shape.textFrame.hasText ? shape.textFrame.textRange.font.size : undefined,
+            line_style: strokeShapes.has(shape) ? { line_width: shape.lineFormat.weight, unit: "pt", line_color: shape.lineFormat.color,
+              line_dash: String(shape.lineFormat.dashStyle).replace(/([a-z])([A-Z])/g, "$1_$2").toLowerCase(), visible: shape.lineFormat.visible } : undefined,
           })),
         });
       }
@@ -533,67 +561,85 @@
     };
   }
 
+  function segmentPart(role, start, end) {
+    const dx = end.x - start.x, dy = end.y - start.y;
+    const length = Math.hypot(dx, dy);
+    const width = Math.max(0.01, length);
+    return { role, type: "Line", hidden: length < 0.01, rotation: Math.atan2(dy, dx) * 180 / Math.PI,
+      bounds: { left: (start.x + end.x - width) / 2, top: (start.y + end.y - 0.01) / 2, width, height: 0.01 } };
+  }
+
+  function arrowParts(point, angle, side, args) {
+    const style = args[side + "_arrow"];
+    if (!style || style === "none") return [];
+    const size = Math.max(5, number(args.line_width, 1.5) * 4.5);
+    const scale = { small: 0.7, medium: 1, large: 1.4 };
+    const length = size * scale[args[side + "_arrow_length"] || "medium"];
+    const width = size * scale[args[side + "_arrow_width"] || "medium"];
+    const dx = Math.cos(angle), dy = Math.sin(angle);
+    if (style === "open") {
+      return [-1, 1].map((sign, index) => segmentPart(side + "." + (index + 1), point, {
+        x: point.x - dx * length - sign * dy * width / 2, y: point.y - dy * length + sign * dx * width / 2,
+      }));
+    }
+    const type = style === "diamond" ? "Diamond" : style === "oval" ? "Ellipse" : "Triangle";
+    const offset = type === "Triangle" ? length / 2 : 0;
+    return [{ role: side, type, rotation: type === "Triangle" || width !== length ? angle * 180 / Math.PI + 90 : 0,
+      bounds: { left: point.x - dx * offset - width / 2, top: point.y - dy * offset - length / 2, width, height: length } }];
+  }
+
+  function lineParts(points, args, allowCollapsed = false) {
+    const segments = points.slice(1).map((end, index) => segmentPart("segment." + (index + 1), points[index], end));
+    const visible = segments.filter(part => !part.hidden);
+    if (!visible.length && !allowCollapsed) throw new Error("Line endpoints must differ.");
+    const toRadians = Math.PI / 180;
+    const heads = [...arrowParts(points[0], Math.PI + (visible[0]?.rotation || 0) * toRadians, "start", args),
+      ...arrowParts(points[points.length - 1], (visible[visible.length - 1]?.rotation || 0) * toRadians, "end", args)];
+    if (!visible.length) for (const head of heads) head.hidden = true;
+    return [...segments, ...heads];
+  }
+
+  function styleLinePart(shape, part, args) {
+    if (part.role.startsWith("segment.")) applyLine(shape, args);
+    else {
+      const ink = { line_color: args.line_color || "#000000", line_width: Math.max(0.75, number(args.line_width, 1.5) * 0.65),
+        line_transparency: args.line_transparency };
+      if (part.type !== "Line") applyFill(shape, { fill_color: ink.line_color, fill_transparency: args.line_transparency });
+      applyLine(shape, ink);
+    }
+  }
+
+  function createLinePart(slide, part, args, name) {
+    const shape = part.type === "Line" ? slide.shapes.addLine("Straight", part.bounds) : slide.shapes.addGeometricShape(part.type, part.bounds);
+    shape.name = name;
+    shape.rotation = part.rotation;
+    shape.visible = !part.hidden;
+    styleLinePart(shape, part, args);
+    tagShape(shape, part.type === "Line" ? "line_segment" : "arrowhead", { PART: part.role, ARROW_STYLE: part.role.startsWith("segment.") ? undefined : args[part.role.split(".")[0] + "_arrow"] });
+    return shape;
+  }
+
   function addLinePrimitive(slide, start, end, args, name) {
     if (!supports("1.10")) throw new Error("Accurate arbitrary-angle Office.js lines require PowerPointApi 1.10.");
-    const dx = end.x - start.x;
-    const dy = end.y - start.y;
-    const length = Math.hypot(dx, dy);
-    if (length < 0.01) return null;
-    const angle = Math.atan2(dy, dx);
-    const midpoint = { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 };
-    const line = slide.shapes.addLine("Straight", { left: midpoint.x - length / 2, top: midpoint.y - 0.005, width: length, height: 0.01 });
-    line.rotation = angle * 180 / Math.PI;
-    if (name) line.name = name;
-    applyLine(line, args);
-    tagShape(line, "line_segment");
-    return line;
+    const part = segmentPart("segment.1", start, end);
+    return part.hidden ? null : createLinePart(slide, part, args, name);
   }
 
-  function addArrowHead(slide, point, angle, style, args, name) {
-    if (!style || style === "none") return null;
-    const size = Math.max(5, number(args.line_width, 1.5) * 4.5);
-    const type = style === "diamond" ? "Diamond" : style === "oval" ? "Ellipse" : "Triangle";
-    const radians = angle * Math.PI / 180;
-    const tipOffset = type === "Triangle" ? size / 2 : 0;
-    const center = { x: point.x - Math.cos(radians) * tipOffset, y: point.y - Math.sin(radians) * tipOffset };
-    const head = slide.shapes.addGeometricShape(type, { left: center.x - size / 2, top: center.y - size / 2, width: size, height: size });
-    head.name = name;
-    if (type === "Triangle") head.rotation = angle + 90;
-    applyFill(head, { fill_color: style === "open" ? null : color(args.line_color, "#000000") }, style === "open" ? null : "#000000");
-    applyLine(head, { line_color: color(args.line_color, "#000000"), line_width: Math.max(0.75, number(args.line_width, 1.5) * 0.65) });
-    tagShape(head, "arrowhead", { ARROW_STYLE: style });
-    return head;
-  }
-
-  async function createLineComposite(context, args, points, kind) {
-    if (!supports("1.8")) throw new Error("Editable Office.js arrow groups require PowerPointApi 1.8.");
+  async function createLineComposite(context, args, points, kind, binding) {
+    if (!supports("1.10")) throw new Error("Accurate editable line geometry requires PowerPointApi 1.10.");
     const slide = getSlide(context, args.slide_index);
     const name = String(args.name || `${kind}-${Date.now()}`);
     await assertShapeNameAvailable(context, slide, name);
-    const routedPoints = points.filter((point, index) => index === 0 || Math.hypot(point.x - points[index - 1].x, point.y - points[index - 1].y) >= 0.01);
-    if (routedPoints.length < 2) throw new Error("Line endpoints must differ.");
-    const members = [];
-    for (let index = 0; index < routedPoints.length - 1; index += 1) {
-      const line = addLinePrimitive(slide, routedPoints[index], routedPoints[index + 1], args, `${name}.segment.${index + 1}`);
-      if (line) members.push(line);
-    }
-    const firstAngle = Math.atan2(routedPoints[0].y - routedPoints[1].y, routedPoints[0].x - routedPoints[1].x) * 180 / Math.PI;
-    const last = routedPoints.length - 1;
-    const lastAngle = Math.atan2(routedPoints[last].y - routedPoints[last - 1].y, routedPoints[last].x - routedPoints[last - 1].x) * 180 / Math.PI;
-    const startHead = addArrowHead(slide, routedPoints[0], firstAngle, args.start_arrow, args, `${name}.start`);
-    const endHead = addArrowHead(slide, routedPoints[last], lastAngle, args.end_arrow, args, `${name}.end`);
-    if (startHead) members.push(startHead);
-    if (endHead) members.push(endHead);
-    let result = members[0];
-    if (members.length > 1) {
-      result = slide.shapes.addGroup(members);
-      result.name = name;
-    } else if (result) result.name = name;
-    if (!result) throw new Error("Line composite has no visible segment.");
+    const parts = lineParts(points, args, Boolean(binding));
+    const members = parts.map(part => createLinePart(slide, part, args, name + "." + part.role));
+    const result = members.length > 1 ? slide.shapes.addGroup(members) : members[0];
+    result.name = name;
     tagShape(result, kind, { CONNECTOR_MODE: "geometry_backed" });
+    if (binding) saveBinding(result, binding);
     loadShapeResult(result);
     await context.sync();
-    return shapeResult(result, Number(args.slide_index), { connector_mode: "geometry_backed", member_count: members.length });
+    return shapeResult(result, Number(args.slide_index), { connector_mode: "geometry_backed", member_count: members.length,
+      ...(binding ? { connections: connectionSummary(binding, slide.shapes.items) } : {}) });
   }
 
   async function addLineAction(args) {
@@ -614,32 +660,127 @@
     return { x: center.x, y: dy >= 0 ? shape.top + shape.height : shape.top };
   }
 
-  async function addConnectorAction(args) {
-    return PowerPoint.run(async (context) => {
-      const slide = getSlide(context, args.slide_index);
-      const shapes = slide.shapes;
-      shapes.load("items/id,items/name,items/left,items/top,items/width,items/height");
-      await context.sync();
-      const source = shapes.items.find((item) => item.name === args.source_name);
-      const target = shapes.items.find((item) => item.name === args.target_name);
-      if (!source || !target) throw new Error("Connector source or target shape was not found by name.");
-      const sourceCenter = { x: source.left + source.width / 2, y: source.top + source.height / 2 };
-      const targetCenter = { x: target.left + target.width / 2, y: target.top + target.height / 2 };
-      const start = connectionPoint(source, args.source_site, targetCenter);
-      const end = connectionPoint(target, args.target_site, sourceCenter);
-      const connectorArgs = { ...args, start_arrow: args.start_arrow || "none", end_arrow: args.end_arrow || "triangle" };
-      let points = [start, end];
-      if ((args.connector_type || "elbow") === "elbow") {
-        if (Math.abs(end.x - start.x) >= Math.abs(end.y - start.y)) {
-          const mid = (start.x + end.x) / 2;
-          points = [start, { x: mid, y: start.y }, { x: mid, y: end.y }, end];
-        } else {
-          const mid = (start.y + end.y) / 2;
-          points = [start, { x: start.x, y: mid }, { x: end.x, y: mid }, end];
-        }
+  const routeStyleKeys = ["start_arrow", "end_arrow", "start_arrow_width", "end_arrow_width", "start_arrow_length", "end_arrow_length",
+    "line_color", "line_width", "line_dash", "line_transparency"];
+
+  function saveBinding(shape, binding) {
+    // Store endpoint IDs in the document. Names can change between commands or after reopening the deck.
+    shape.tags.add("FW_ENDPOINTS", JSON.stringify([binding.source, binding.target, binding.sourceSite, binding.targetSite, binding.kind]));
+    shape.tags.add("FW_ROUTE_STYLE", JSON.stringify(routeStyleKeys.map(key => binding.style[key] ?? null)));
+  }
+
+  function readBinding(shape) {
+    const tags = new Map(shape.tags.items.map(tag => [tag.key, tag.value]));
+    if (!tags.has("FW_ENDPOINTS")) return null;
+    const [source, target, sourceSite, targetSite, kind] = JSON.parse(tags.get("FW_ENDPOINTS"));
+    const values = JSON.parse(tags.get("FW_ROUTE_STYLE"));
+    const style = Object.fromEntries(routeStyleKeys.flatMap((key, i) => values[i] == null ? [] : [[key, values[i]]]));
+    return { source, target, sourceSite, targetSite, kind, style };
+  }
+
+  function connectionSummary(binding, items) {
+    const endpoint = (id, site) => ({ shape_id: id, shape_name: items.find(item => String(item.id) === id)?.name ?? null, site });
+    return { source: endpoint(binding.source, binding.sourceSite), target: endpoint(binding.target, binding.targetSite),
+      connector_type: binding.kind, attachment: "geometry_backed" };
+  }
+
+  function updateBinding(binding, args, items, connectorId) {
+    for (const side of ["source", "target"]) {
+      if (args[side + "_name"] !== undefined) {
+        const matches = items.filter(item => item.name === args[side + "_name"]);
+        if (matches.length !== 1) throw new Error("Connector endpoint name is missing or ambiguous: " + args[side + "_name"]);
+        binding[side] = String(matches[0].id);
       }
-      return createLineComposite(context, connectorArgs, points, "connector");
+      if (args[side + "_site"] !== undefined) {
+        const site = args[side + "_site"];
+        if (![1, 2, 3, 4].includes(site)) throw new Error("Office.js connector sites are 1 (top), 2 (right), 3 (bottom), or 4 (left).");
+        binding[side + "Site"] = site;
+      }
+      if (binding[side] === String(connectorId)) throw new Error("Cannot attach a connector to itself.");
+    }
+    if (binding.source === binding.target) throw new Error("Office.js geometry requires two distinct endpoint shapes.");
+    for (const key of routeStyleKeys) if (args[key] !== undefined) binding.style[key] = args[key];
+  }
+
+  function connectorPoints(binding, items) {
+    const source = items.find(item => String(item.id) === binding.source);
+    const target = items.find(item => String(item.id) === binding.target);
+    if (!source || !target) throw new Error("A connector endpoint was deleted. Rebind the missing endpoint by name.");
+    const center = shape => ({ x: shape.left + shape.width / 2, y: shape.top + shape.height / 2 });
+    const start = connectionPoint(source, binding.sourceSite, center(target));
+    const end = connectionPoint(target, binding.targetSite, center(source));
+    if (binding.kind === "straight") return [start, end];
+    if (binding.kind !== "elbow") throw new Error("Office.js supports straight and elbow connector routes.");
+    if (Math.abs(end.x - start.x) >= Math.abs(end.y - start.y)) {
+      const mid = (start.x + end.x) / 2;
+      return [start, { x: mid, y: start.y }, { x: mid, y: end.y }, end];
+    }
+    const mid = (start.y + end.y) / 2;
+    return [start, { x: start.x, y: mid }, { x: end.x, y: mid }, end];
+  }
+
+  async function addConnectorAction(args) {
+    return PowerPoint.run(async context => {
+      const slide = getSlide(context, args.slide_index);
+      slide.shapes.load("items/id,items/name,items/left,items/top,items/width,items/height");
+      await context.sync();
+      const binding = { sourceSite: null, targetSite: null, kind: args.connector_type || "elbow", style: { start_arrow: "none", end_arrow: "triangle" } };
+      updateBinding(binding, args, slide.shapes.items);
+      return createLineComposite(context, { ...args, ...binding.style }, connectorPoints(binding, slide.shapes.items), "connector", binding);
     });
+  }
+
+  async function loadBindings(context, items) {
+    const bindings = new Map();
+    if (!supports("1.10")) return bindings;
+    const candidates = items.filter(shape => shape.type === "Line" || shape.type === "Group");
+    if (candidates.length) {
+      for (const shape of candidates) shape.tags.load("items/key,items/value");
+      await context.sync();
+      for (const shape of candidates) {
+        const binding = readBinding(shape);
+        if (binding) bindings.set(shape, binding);
+      }
+    }
+    return bindings;
+  }
+
+  // Resolve every affected member before queuing changes, retaining the same shapes, IDs, and stacking order.
+  async function prepareRoutes(context, bindings, items, movedIds, requestedShape) {
+    const plans = [];
+    for (const [shape, binding] of bindings) {
+      if (shape !== requestedShape && !movedIds.has(binding.source) && !movedIds.has(binding.target)) continue;
+      const parts = lineParts(connectorPoints(binding, items), binding.style, true);
+      if (shape.type === "Group") shape.group.shapes.load("items");
+      plans.push({ shape, binding, parts });
+    }
+    const groups = plans.filter(plan => plan.shape.type === "Group");
+    if (groups.length) {
+      await context.sync();
+      for (const plan of groups) for (const member of plan.shape.group.shapes.items) member.tags.load("items/key,items/value");
+      await context.sync();
+    }
+    for (const plan of plans) {
+      const members = plan.shape.type === "Group" ? plan.shape.group.shapes.items : [plan.shape];
+      const byRole = new Map(members.map(member => [member.tags.items.find(tag => tag.key === "SI_PART")?.value, member]));
+      for (const part of plan.parts) {
+        part.shape = byRole.get(part.role);
+        if (!part.shape) throw new Error("Connector member missing: " + part.role + ". Restore the editable connector before changing its route.");
+      }
+    }
+    return plans;
+  }
+
+  function applyRoutes(plans, restyle) {
+    for (const { binding, parts, shape } of plans) {
+      for (const part of parts) {
+        const member = part.shape;
+        Object.assign(member, part.bounds);
+        member.rotation = part.rotation;
+        member.visible = !part.hidden;
+        if (shape === restyle) styleLinePart(member, part, binding.style);
+      }
+    }
   }
 
   function tableCellProperties(args) {
@@ -714,6 +855,15 @@
     if (args.border_color !== undefined || args.border_width !== undefined) {
       throw new Error("Office.js table-cell border updates are not exposed reliably by this adapter. Recreate the native table with the requested borders or use COM/OOXML.");
     }
+    const styleProperties = {
+      font_name: "font/name", font_size: "font/size", font_color: "font/color", bold: "font/bold",
+      italic: "font/italic", alignment: "horizontalAlignment", vertical_alignment: "verticalAlignment",
+      fill_color: "fill/foregroundColor", fill_transparency: "fill/transparency", cell_margin: "margins",
+    };
+    const requested = Object.keys(styleProperties).filter(key => args[key] !== undefined);
+    if (requested.length && !supports("1.9")) {
+      throw new Error("These table cell changes require PowerPointApi 1.9: " + requested.join(", "));
+    }
     return PowerPoint.run(async (context) => {
       const { shape } = await findShape(context, args);
       const table = shape.getTable();
@@ -734,8 +884,34 @@
         if (args.fill_transparency !== undefined) cell.fill.transparency = Math.max(0, Math.min(1, number(args.fill_transparency) / 100));
         if (args.cell_margin !== undefined) cell.margins.set({ top: number(args.cell_margin), right: number(args.cell_margin), bottom: number(args.cell_margin), left: number(args.cell_margin) });
       }
+      const fields = requested.map(key => styleProperties[key]);
+      if (args.text !== undefined) fields.push("text");
+      if (!fields.length) throw new Error("Supply a table cell property to update.");
+      const readFields = fields.filter(key => key !== "margins");
+      if (readFields.length) cell.load(readFields.join(","));
+      if (args.cell_margin !== undefined) cell.margins.load("top,right,bottom,left");
       await context.sync();
-      return { slide_index: Number(args.slide_index), shape_id: shape.id, shape_name: shape.name, row: Number(args.row), column: Number(args.column), updated: true, backend: "officejs-context-sync", context_sync: true };
+      const observed = {};
+      if (args.text !== undefined) observed.text = cell.text;
+      for (const key of requested) {
+        if (key === "cell_margin") {
+          observed[key] = Object.fromEntries(["top", "right", "bottom", "left"].map(side => [side, cell.margins[side]]));
+        } else if (key === "fill_transparency") {
+          observed[key] = cell.fill.transparency * 100;
+        } else {
+          observed[key] = styleProperties[key].split("/").reduce((value, property) => value[property], cell);
+        }
+      }
+      const differs = Object.entries(observed).filter(([key, value]) => {
+        const expected = args[key];
+        if (key === "cell_margin") return Object.values(value).some(actual => typeof actual !== "number" || Math.abs(actual - expected) > 0.02);
+        if (typeof expected === "number") return typeof value !== "number" || Math.abs(value - expected) > 0.02;
+        if (key === "alignment" || key === "vertical_alignment") return String(value).toLowerCase() !== expected;
+        if (key.endsWith("_color")) return color(value, "").toLowerCase() !== color(expected, "").toLowerCase();
+        return value !== expected;
+      });
+      if (differs.length) throw new Error("Table cell readback differs for " + differs.map(([key]) => key).join(", ") + ". Actual: " + JSON.stringify(observed));
+      return { slide_index: Number(args.slide_index), shape_id: shape.id, shape_name: shape.name, row: Number(args.row), column: Number(args.column), observed, updated: true, backend: "officejs-context-sync", context_sync: true };
     });
   }
 
@@ -1002,15 +1178,21 @@
     return PowerPoint.run(async (context) => {
       const slide = getSlide(context, args.slide_index);
       const shapes = slide.shapes;
-      shapes.load("items/id,items/name,items/left,items/top,items/width,items/height");
+      shapes.load("items/id,items/name,items/type,items/left,items/top,items/width,items/height");
       if (args.relative_to === "slide") {
         if (!supports("1.10")) throw new Error("Layout relative to the slide requires PowerPointApi 1.10.");
         context.presentation.pageSetup.load("slideWidth,slideHeight");
       }
       await context.sync();
       const names = new Set(args.shape_names.map(String));
-      const selected = shapes.items.filter((shape) => names.has(shape.name));
-      if (selected.length !== names.size) throw new Error("One or more layout target shapes were not found by name.");
+      const selections = args.shape_names.map(name => {
+        const found = shapes.items.filter(shape => shape.name === name);
+        if (found.length !== 1) throw new Error("Missing or ambiguous layout target: " + name);
+        return found[0];
+      });
+      const selected = selections.map(shape => ({ id: shape.id, left: shape.left, top: shape.top, width: shape.width, height: shape.height }));
+      const bindings = await loadBindings(context, shapes.items);
+      if (selections.some(shape => bindings.has(shape))) throw new Error("Align the connector endpoints to move a bound connector.");
       if (distribute) {
         const horizontal = args.direction === "horizontal";
         selected.sort((a, b) => (horizontal ? a.left - b.left : a.top - b.top));
@@ -1043,35 +1225,57 @@
           if (target === "bottom") shape.top = maxBottom - shape.height;
         }
       }
+      const positions = new Map(selected.map(shape => [String(shape.id), shape]));
+      const proposed = shapes.items.map(shape => positions.get(String(shape.id)) || shape);
+      const routes = await prepareRoutes(context, bindings, proposed, new Set(positions.keys()));
+      for (const shape of selections) {
+        const position = positions.get(String(shape.id));
+        shape.left = position.left;
+        shape.top = position.top;
+      }
+      applyRoutes(routes);
       await context.sync();
-      return { slide_index: Number(args.slide_index), shape_names: [...names], operation: distribute ? `distribute_${args.direction}` : `align_${args.alignment}`, exact_coordinates: true, backend: "officejs-context-sync", context_sync: true };
+      return { slide_index: Number(args.slide_index), rerouted_connectors: routes.length, shape_names: [...names], operation: distribute ? `distribute_${args.direction}` : `align_${args.alignment}`, exact_coordinates: true, backend: "officejs-context-sync", context_sync: true };
     });
   }
 
   async function updateShapeAction(args) {
-    if (args.start_arrow !== undefined || args.end_arrow !== undefined) {
+    if (["start_arrow", "end_arrow", "start_arrow_length", "end_arrow_length", "start_arrow_width", "end_arrow_width"].some(key => args[key] !== undefined)) {
       throw new Error("Office.js cannot safely retarget arrowhead geometry in place. Delete and recreate the named line or connector with the requested arrowheads.");
     }
     return PowerPoint.run(async (context) => {
-      const { slide, shape } = await findShape(context, args);
-      if (args.new_name !== undefined) {
-        await assertShapeNameAvailable(context, slide, args.new_name, shape.id);
-        shape.name = String(args.new_name);
-      }
-      for (const property of ["left", "top", "width", "height", "rotation"]) if (args[property] !== undefined) shape[property] = number(args[property]);
-      if (args.fill_color !== undefined || args.fill_transparency !== undefined) applyFill(shape, args);
-      if (args.line_color !== undefined || args.line_width !== undefined || args.line_dash !== undefined || args.line_transparency !== undefined) applyLine(shape, args, "#000000", 1, true);
+      const { slide, shapes, shape } = await findShape(context, args);
+      const items = shapes.items.slice();
       const textSettings = [
         "text", "font_name", "font_size", "font_color", "bold", "italic", "alignment", "vertical_alignment",
         "margin_left", "margin_right", "margin_top", "margin_bottom", "word_wrap", "text_autofit",
       ];
-      if (textSettings.some((key) => args[key] !== undefined)) {
-        if (!["TextBox", "GeometricShape"].includes(String(shape.type))) throw new Error("Target shape does not support editable text through this Office.js adapter.");
-        applyText(shape, args, args.text);
-      }
+      const editText = textSettings.some(key => args[key] !== undefined);
+      if (editText && !(await textBearingShapes(context, [shape])).has(shape)) throw new Error("Target shape does not support editable text through this Office.js adapter.");
+      if (args.new_name !== undefined) await assertShapeNameAvailable(context, slide, args.new_name, shape.id);
+      if (args.rotation !== undefined && !supports("1.10")) throw new Error("Shape rotation requires PowerPointApi 1.10.");
+      const bounds = Object.fromEntries(["left", "top", "width", "height"].map(key => [key, args[key] === undefined ? shape[key] : number(args[key])]));
+      const move = ["left", "top", "width", "height"].some(key => args[key] !== undefined);
+      const rebind = ["source_name", "source_site", "target_name", "target_site"].some(key => args[key] !== undefined);
+      const restyle = ["line_color", "line_width", "line_dash", "line_transparency"].some(key => args[key] !== undefined);
+      const bindings = move || rebind || restyle ? await loadBindings(context, items) : new Map();
+      const binding = bindings.get(shape);
+      if (rebind && !binding) throw new Error("Endpoint rebinding requires an Office.js connector with saved endpoint IDs. Recreate this connector once to enable it.");
+      if (binding && (move || args.rotation !== undefined)) throw new Error("Move the endpoint shapes or change their sites to reposition a bound connector.");
+      if (binding && (rebind || restyle)) updateBinding(binding, args, items, shape.id);
+      const proposed = items.map(item => item === shape && move ? { id: shape.id, ...bounds } : item);
+      const routes = await prepareRoutes(context, bindings, proposed, new Set(move ? [String(shape.id)] : []), binding ? shape : undefined);
+      if (args.new_name !== undefined) shape.name = String(args.new_name);
+      for (const property of ["left", "top", "width", "height", "rotation"]) if (args[property] !== undefined) shape[property] = number(args[property]);
+      if (args.fill_color !== undefined || args.fill_transparency !== undefined) applyFill(shape, args);
+      if (restyle && !binding) applyLine(shape, args, "#000000", 1, true);
+      if (editText) applyText(shape, args, args.text);
+      applyRoutes(routes, restyle ? shape : undefined);
+      if (binding) saveBinding(shape, binding);
       loadShapeResult(shape);
       await context.sync();
-      return shapeResult(shape, Number(args.slide_index), { updated: true });
+      return shapeResult(shape, Number(args.slide_index), { updated: true, rerouted_connectors: routes.length,
+        ...(binding ? { connections: connectionSummary(binding, items) } : {}) });
     });
   }
 

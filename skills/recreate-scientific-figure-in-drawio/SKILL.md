@@ -55,7 +55,19 @@ Keep labels in explicit editable text cells. Use attached edges for semantic lin
 
 ## Inspect and correct
 
+For a label that wraps differently than expected, pass its cell ID to `drawio_live_inspect_fonts` and compare the requested family with the fonts that drew its glyphs. Use `drawio_live_update_cell` with `font_family`, `font_size`, `text_align`, or `vertical_align` to keep the surrounding style. When an existing reference shape must stay in place, include it in `cell_ids` and set `anchor_id` on `drawio_live_align_cells`.
+
+For SVG delivery to a slide or vector editor, set `convert_to_svg=true` on supported formatted labels and inspect the native text after export.
+
+Match a representative shaft for each role at the same displayed scale as the paper. Trace a fork past each crossing to its actual targets. Note the ink color, stroke width, open or filled tips, dash spacing, and bends. For a raster paper figure, give `drawio_measure_reference_stroke` two image-pixel positions on an uninterrupted length of one shaft, or along several dashes of one straight run. For a native diagram, inspect `cell_ids` with `include_line_styles=true`. Change only the requested `stroke_width`, `stroke_color`, `dashed`, `start_arrow`, or `end_arrow` with `drawio_live_update_cell`. Compare the named region and its neighbors in the exported image.
+
+Set `start_arrow_size` or `end_arrow_size` in draw.io canvas units. For a marker that supports an outline, set the corresponding `start_arrow_filled` or `end_arrow_filled` flag. A tip-only update keeps the shaft width, attached cells and waypoints. Inspect the named edge and view it at the size used in the paper.
+
+For an existing edge, call `drawio_live_update_cell` with its ID and just the new `source` or `target`. To move one bend, pass `waypoint` with its zero-based `index` and the changed coordinate. When editing a saved multi-page diagram by cell ID, supply `page_id` if different pages reuse that ID.
+
 At a meaningful checkpoint, capture a readable `drawio_live_screenshot` and obtain `drawio_live_audit_figure` plus any necessary named-cell inspection. Compare the changed region against its source and in whole-canvas context. Review uncertain modules before replicating them; batch cosmetic fixes across predictable regions. Do not require a screenshot after every object or block unrelated drawing over a minor cosmetic warning.
+
+When a crossing carries meaning in the source, pass its two connector IDs and the reason in `intentional_crossings` for the audit. If the figure includes photographic detail, inspect the exported picture as well as the editing canvas.
 
 Use `$audit-scientific-figure` for detailed findings and `$correct-scientific-figure` for exact corrections when needed. Fix affected ids and incident edges, then obtain fresh evidence for those changes. When representation fails, feed observations into `drawio_live_plan_reconstruction`. Follow the shared retry budget; stop repeated ineffective changes and report an unresolved module rather than flatten it or claim success.
 
@@ -63,4 +75,4 @@ Use `$audit-scientific-figure` for detailed findings and `$correct-scientific-fi
 
 Run a final whole-canvas structure and visual check. Require exact readable semantics, preserved data/topology, editable reconstructable content, and no unresolved hard failures or material reference mismatch. Record residual minor warnings or source ambiguity with evidence; subjective confidence alone cannot establish a pass.
 
-Save with `drawio_live_save_snapshot`, validate the `.drawio`, and export a review image. Report backend verification, object/image counts, meaningful route decisions and raster declarations, final validation, and limitations.
+Save the full document with `drawio_live_save_snapshot`, validate the `.drawio`, and export a review image. To deliver the visible page alone, pass `current_page_only=true` and a separate output path. Report backend verification, object/image counts, meaningful route decisions and raster declarations, final validation, and limitations.

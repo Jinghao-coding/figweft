@@ -1,0 +1,4 @@
+interface:
+  display_name: "Plot research data"
+  short_description: "Plot measured data from tables in Python or Jupyter"
+  default_prompt: "Use $plot-research-data to plot my measurements with labeled units and export the result as SVG and PNG."

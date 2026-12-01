@@ -1,0 +1,159 @@
+{
+  "osdi26-smallep.drawio": {
+    "object_counts": {
+      "total": 203,
+      "vertices": 157,
+      "edges": 46,
+      "pictures": 0,
+      "native_or_composite": 203
+    },
+    "intentional_crossings": [
+      {
+        "edge_ids": [
+          "dispatch-cross-a",
+          "dispatch-cross-b"
+        ],
+        "reason": "The two ranks exchange tokens during dispatch (Fig. 6a).",
+        "point": {
+          "x": 334.5576239280486,
+          "y": 356.0412992144539
+        }
+      },
+      {
+        "edge_ids": [
+          "combine-cross-a",
+          "combine-cross-b"
+        ],
+        "reason": "The two ranks return expert outputs during combine (Fig. 6a).",
+        "point": {
+          "x": 327.87083245963504,
+          "y": 758.410683554921
+        }
+      }
+    ],
+    "picture_audit": [],
+    "hard_failure_count": 0,
+    "warning_count": 0,
+    "findings": []
+  },
+  "neurips26-steervte.drawio": {
+    "object_counts": {
+      "total": 342,
+      "vertices": 275,
+      "edges": 67,
+      "pictures": 5,
+      "native_or_composite": 337
+    },
+    "intentional_crossings": [
+      {
+        "edge_ids": [
+          "cross-1",
+          "text-spine-2"
+        ],
+        "reason": "Figure 2 shows the bottom residual link crossing the independent vertical text-conditioning bus.",
+        "point": {
+          "x": 1344,
+          "y": 548.2240000000002
+        }
+      },
+      {
+        "edge_ids": [
+          "cross-2",
+          "text-spine-N"
+        ],
+        "reason": "The middle adapter residual crosses the text-conditioning bus before entering backbone Block 3 in Figure 2.",
+        "point": {
+          "x": 1344,
+          "y": 378.6239999999998
+        }
+      },
+      {
+        "edge_ids": [
+          "visual-adapter",
+          "text-spine-1"
+        ],
+        "reason": "The visual-input branch crosses the text-conditioning bus below the two stacks in Figure 2.",
+        "point": {
+          "x": 1344,
+          "y": 646.4000000000001
+        }
+      }
+    ],
+    "picture_audit": [
+      {
+        "id": "truth-picture",
+        "area_ratio": 0.0052,
+        "raster_reason": "Cropped scene frame from the authors’ video text editing example.",
+        "source_is_tightly_cropped": "true",
+        "atomic_raster_unit": "true",
+        "contains_reconstructable_content": "false",
+        "decomposition_note": "The crop contains the scene only. Labels, masks and architecture are editable cells."
+      },
+      {
+        "id": "pred-picture",
+        "area_ratio": 0.0052,
+        "raster_reason": "Cropped scene frame from the authors’ video text editing example.",
+        "source_is_tightly_cropped": "true",
+        "atomic_raster_unit": "true",
+        "contains_reconstructable_content": "false",
+        "decomposition_note": "The crop contains the scene only. Labels, masks and architecture are editable cells."
+      },
+      {
+        "id": "reference-frame",
+        "area_ratio": 0.0066,
+        "raster_reason": "Cropped scene frame from the authors’ video text editing example.",
+        "source_is_tightly_cropped": "true",
+        "atomic_raster_unit": "true",
+        "contains_reconstructable_content": "false",
+        "decomposition_note": "The crop contains the scene only. Labels, masks and architecture are editable cells."
+      },
+      {
+        "id": "video-frame",
+        "area_ratio": 0.0053,
+        "raster_reason": "Cropped scene frame from the authors’ video text editing example.",
+        "source_is_tightly_cropped": "true",
+        "atomic_raster_unit": "true",
+        "contains_reconstructable_content": "false",
+        "decomposition_note": "The crop contains the scene only. Labels, masks and architecture are editable cells."
+      },
+      {
+        "id": "out-frame",
+        "area_ratio": 0.0043,
+        "raster_reason": "Cropped scene frame from the authors’ video text editing example.",
+        "source_is_tightly_cropped": "true",
+        "atomic_raster_unit": "true",
+        "contains_reconstructable_content": "false",
+        "decomposition_note": "The crop contains the scene only. Labels, masks and architecture are editable cells."
+      }
+    ],
+    "hard_failure_count": 0,
+    "warning_count": 0,
+    "findings": []
+  },
+  "eurosys15-borg.drawio": {
+    "object_counts": {
+      "total": 73,
+      "vertices": 65,
+      "edges": 8,
+      "pictures": 0,
+      "native_or_composite": 73
+    },
+    "picture_audit": [],
+    "hard_failure_count": 0,
+    "warning_count": 0,
+    "findings": []
+  },
+  "osdi18-ray.drawio": {
+    "object_counts": {
+      "total": 61,
+      "vertices": 43,
+      "edges": 18,
+      "pictures": 0,
+      "native_or_composite": 61
+    },
+    "picture_audit": [],
+    "hard_failure_count": 0,
+    "warning_count": 0,
+    "findings": []
+  }
+}

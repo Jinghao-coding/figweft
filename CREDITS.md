@@ -10,6 +10,10 @@
 | [#11](https://github.com/icebird1998/scientific-illustrator/issues/11) | Williamwsk | Claude Code 市场与插件双清单，MCP 通过安装根目录定位，安装名为 `figweft@figweft`。 |
 | [#19](https://github.com/icebird1998/scientific-illustrator/issues/19) | mcf20 | draw.io 与 PPTX 都能导出按对象组织的独立 Python 源码，支持改值和重建原生文件。 |
 
+## 参考案例工作流
+
+Sivia 的公开项目启发了 FigWeft 按图中关系选案例、按需先出预览和局部修订的流程。SmallEP、SteerVTE 案例的绘图提示、可编辑重绘和 WPS 对照由 FigWeft 制作，原图出处列在各自的记录中。[Sivia](https://github.com/exsinger-hub/Sivia) · [FigWeft 案例记录](examples/paper-figures/stroke-comparison.json)
+
 ## 上游合并请求
 
 | PR | 贡献者 | FigWeft 中的对应内容 |

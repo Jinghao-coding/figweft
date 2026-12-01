@@ -1,17 +1,40 @@
 ---
 name: design-scientific-figure
-description: Design an editable scientific illustration, graphical abstract, workflow, architecture figure, or mechanism diagram from a brief for draw.io, PowerPoint, or WPS. Use when the layout and visual grammar must be created without a reference figure.
+description: Draw an original architecture diagram, workflow or scientific figure from a text brief. Create a standalone editable SVG directly, or use draw.io, PowerPoint or WPS for a requested application format.
 ---
 
 # Design Scientific Figure
 
-Define a compact backend-neutral design before drawing. One model may plan, draw, inspect, and correct without separate role handoffs. The selected backend changes object mapping, not scientific accuracy or quality.
+Work from the brief to a finished editable figure. Choose the scientific message and a reading order. When the user wants the agent to draw directly or gives no target application, write a standalone SVG. When they ask for a specific editor or file format, follow that route.
 
-Use the checkpoints and correction rules in [Adaptive reconstruction workflow](../recreate-scientific-figure/references/adaptive-workflow.md). The routing planner is optional and useful only when supplied assets create an uncertain crop/native choice; ordinary text and geometry do not need it.
+## Draw a standalone SVG from a brief
+
+For a paper-style overview, start with a white page and show what each module computes or stores. Draw the consequential details inside the modules, such as a causal mask, a K/V page or a cache append. Trace a representative request between them.
+
+For an example brief, try “Draw an LLM serving system with separate prefill and decode GPUs. Follow one prompt through both engines. Show what crosses the link and how decoding reuses the KV cache.” Identify the objects, the data each relationship carries and the order in which to read the figure.
+
+1. Compose the figure from these relationships on a blank canvas. Reserve space for labels, branches and feedback paths at the intended reading size.
+2. Write a UTF-8 `.svg` with a `viewBox`, title and description. Use native `<text>` labels, editable geometry and named `<g id="…">` groups for modules and connections. Define arrowheads in `<defs>`. Keep styles and markers inside the file so it opens locally in a browser or vector editor.
+3. Render the SVG in a browser or an available SVG renderer. Check the preview at reading size for text overflow, incorrect flow direction, unintended crossings and clipped arrowheads. Correct the source and render again after a change.
+4. Deliver the SVG and a PNG preview rendered from the final source. For a local revision, edit the named group and its incident paths, preserving the other regions. This route can run entirely from the filesystem and a headless renderer.
+
+[Split inference SVG](../../examples/original/split-inference.svg) · [Rendered preview](../../examples/original/split-inference.png) · [Shared KV pages](../../examples/original/paged-kv-cache.svg)
+
+## Choose colors for an original figure
+
+When the brief calls for a paper-inspired palette, inspect the authors’ figure and sample a few solid fill interiors. Assign each selected color a role in the new drawing. Keep a task the same color as it moves between stages. Use a label or line pattern to communicate its state at print size and in grayscale. The FigWeft cover has its own brand palette.
+
+SteerVTE uses pale rose for the loss region (`#FAE2E5`), pale green for conditioning inputs (`#E2F1D9`), and light blue for the central DiT module (`#C5DFF5`). The Transformer overview uses a different convention. It uses apricot for attention (`#FFE2BB`), blue for feed-forward layers (`#C2E8F7`), and pink for embeddings (`#FCE0E1`). These values were sampled inside the authors’ original figures. Pick the distinctions the new figure needs and keep labels legible on their fills. [SteerVTE, NeurIPS 2026, Fig. 2](https://arxiv.org/html/2606.23254v2#S3.F2) · [Attention Is All You Need, NeurIPS 2017, Fig. 1](https://papers.nips.cc/paper/7181-attention-is-all-you-need.pdf#page=3)
+
+For a draw.io or presentation project with supplied artwork, use the checkpoints in [Adaptive reconstruction workflow](../recreate-scientific-figure/references/adaptive-workflow.md).
 
 ## Detect constraints
 
-Read the selected backend's capabilities first. Use `powerpoint_status` then `powerpoint_get_capabilities` for PowerPoint/WPS, or `drawio_live_get_capabilities` for draw.io. When live Mac PowerPoint is requested, also require `powerpoint_officejs_status` to report a connected task pane. Design only with semantic objects the selected adapter can create editably; use declared editable composites when a native monolithic object is unavailable.
+For a paper overview, identify the input, the decision or transformation, and its output in the manuscript. If a reference would help, choose one with a similar relationship. The bundled cases pair each reference with a drawing prompt, editable file, and WPS rendering. SmallEP illustrates a two-way exchange. SteerVTE shows a shared input bus feeding several blocks. Use the current paper for names, data, and arrow direction. [Reference cases](../../examples/paper-figures/stroke-comparison.json)
+
+If the user requests a visual draft first, deliver one rendered image at its intended reading size and use it as the starting point for their revisions. A request for an editable figure can go directly to the chosen editor. For a local correction, identify the named objects and their incident connectors and reuse the surrounding layout.
+
+For draw.io and presentation work, read the selected backend’s capabilities first. Use `powerpoint_status` then `powerpoint_get_capabilities` for PowerPoint/WPS, or `drawio_live_get_capabilities` for draw.io. When live Mac PowerPoint is requested, also require `powerpoint_officejs_status` to report a connected task pane. Design only with semantic objects the selected adapter can create editably; use declared editable composites when a native monolithic object is unavailable.
 
 ## Define the message
 
@@ -57,7 +80,7 @@ Use verified data for quantitative charts and supplied evidence for retained ras
 
 ## Produce the design handoff
 
-Return a `design_spec` containing:
+For a handoff to a drawing agent, include the following in the `design_spec`:
 
 - canvas/slide geometry and layout tokens;
 - region and object ids with bounds and styles;
@@ -71,7 +94,7 @@ Set the shared layout and topology before drawing; specify fine object geometry 
 
 ## Enter the construction loop
 
-Use `$edit-powerpoint-live` or `$recreate-scientific-figure-in-drawio` to execute bounded sequences with zero artificial delay. Inspect the first uncertain motif before reuse, then review predictable objects by batch and cross-panel connectors at dependency boundaries. Use `$audit-scientific-figure` for detailed findings and `$correct-scientific-figure` when needed to resolve them. Correct affected objects, inspect fresh evidence, and follow the shared retry budget.
+For a presentation or draw.io diagram, use `$edit-powerpoint-live` or `$recreate-scientific-figure-in-drawio` to execute bounded sequences with zero artificial delay. Inspect the first uncertain motif before reuse, then review predictable objects by batch and cross-panel connectors at dependency boundaries. Use `$audit-scientific-figure` for detailed findings and `$correct-scientific-figure` when needed to resolve them. Correct affected objects, inspect fresh evidence, and follow the shared retry budget.
 
 Finish with a whole-figure structure and visual check for accurate semantics/text/data, intended topology, required editability, clear layout and connectors, and no unresolved hard failure or material visual defect. Document residual minor warnings and content ambiguity. Subjective confidence scores do not replace visible evidence.
 

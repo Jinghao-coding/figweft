@@ -11,7 +11,7 @@ const servers = [
   },
   {
     file: "scripts/server.mjs",
-    tools: ["drawio_export_python", "drawio_validate", "drawio_inspect", "drawio_export"],
+    tools: ["drawio_export_python", "drawio_validate", "drawio_inspect", "drawio_export", "word_inspect", "word_edit"],
   },
   {
     file: "scripts/powerpoint-server.mjs",

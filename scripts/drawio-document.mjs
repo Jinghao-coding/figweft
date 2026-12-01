@@ -1,5 +1,9 @@
 import { realpath } from "node:fs/promises";
 
+// mxGraph uses semicolons between style properties. draw.io restores the
+// standard ;base64 marker when it renders a native image style value.
+export const drawioImageValue = dataUri => dataUri.replace(";base64,", ",");
+
 // Runs in the draw.io renderer. Match the editor attached to the displayed graph.
 function locateEditor() {
   return this.find(ui => ui.editor?.graph === window.__codexDrawioGraph && typeof ui.getCurrentFile === "function");
@@ -66,10 +70,65 @@ export async function withEditor(cdp, action, args = []) {
 
 export const currentDocument = (cdp) => withEditor(cdp, fileStatus);
 
+// Runs in the renderer. The editor merges the live active page with every
+// other page, including edits made before the user switched tabs.
+export function snapshotData(pageName, currentPageOnly) {
+  let root = this.getXmlFileData(true, currentPageOnly, true);
+  if (root.nodeName === "mxGraphModel") {
+    const model = root;
+    root = model.ownerDocument.createElement("mxfile");
+    const page = model.ownerDocument.createElement("diagram");
+    page.setAttribute("id", this.currentPage?.getId() || "live-page");
+    page.setAttribute("name", this.currentPage?.getName() || "Live drawing");
+    page.appendChild(model);
+    root.appendChild(page);
+  }
+  const pages = Array.from(root.getElementsByTagName("diagram"));
+  if (!pages.length || pages.some(page => !page.getElementsByTagName("mxGraphModel").length)) {
+    throw new Error("draw.io could not serialize every requested page.");
+  }
+  if (pageName) {
+    const active = pages.find(page => page.getAttribute("id") === this.currentPage?.getId()) || pages[0];
+    active.setAttribute("name", pageName);
+  }
+  for (const cell of root.getElementsByTagName("mxCell")) {
+    const style = cell.getAttribute("style");
+    if (style?.includes(";base64,")) {
+      const repaired = style.replace(/((?:^|;)image=data:image\/[^;,]+);base64,/g, "$1,");
+      if (repaired !== style) cell.setAttribute("style", repaired);
+    }
+  }
+  root.setAttribute("compressed", "false");
+  return { xml: mxUtils.getXml(root), pages: pages.length, documentPages: this.pages?.length || 1,
+    sourcePath: this.getCurrentFile()?.fileObject?.path || null };
+}
+
 export async function reloadFromDisk(cdp, target) {
   const state = await currentDocument(cdp);
   if (!state.file_path || await realpath(target) !== await realpath(state.file_path)) {
     throw new Error("Open the requested .drawio file in the connected window before reload.");
   }
   return withEditor(cdp, syncDocument, [state.file_path]);
+}
+const markerSize = { type: "number", minimum: 0, description: "Arrowhead size in draw.io canvas units." };
+export const markerProperties = {
+  start_arrow_size: markerSize, end_arrow_size: markerSize,
+  start_arrow_filled: { type: "boolean" }, end_arrow_filled: { type: "boolean" },
+};
+
+export function markerStyle(args) {
+  const result = {};
+  for (const end of ["start", "end"]) {
+    const size = args[end + "_arrow_size"];
+    const filled = args[end + "_arrow_filled"];
+    if (size !== undefined) {
+      if (!Number.isFinite(size) || size < 0) throw new Error("Arrowhead size must be a nonnegative number.");
+      result[end + "Size"] = size;
+    }
+    if (filled !== undefined) {
+      if (typeof filled !== "boolean") throw new Error("Arrowhead fill must be true or false.");
+      result[end + "Fill"] = Number(filled);
+    }
+  }
+  return result;
 }

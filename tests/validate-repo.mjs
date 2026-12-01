@@ -28,16 +28,28 @@ const mcp = JSON.parse(await fs.readFile(mcpPath, "utf8"));
 if (entry.name !== manifest.name || manifest.name !== "figweft") {
   throw new Error("Marketplace and manifest plugin names differ.");
 }
-if (manifest.version !== "2.0.0") throw new Error("Unexpected plugin version.");
 if (!/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/.test(manifest.version)) {
   throw new Error("Manifest version is not valid semantic versioning.");
 }
 if (rootPackage.version !== manifest.version) throw new Error("Package and plugin versions differ.");
+for (const file of [".claude-plugin/plugin.json", "gemini-extension.json"]) {
+  const client = JSON.parse(await fs.readFile(path.join(pluginRoot, file), "utf8"));
+  if (client.version !== manifest.version) throw new Error(`${file} and package versions differ.`);
+}
 if (manifest.repository !== "https://github.com/Jinghao-coding/figweft") {
   throw new Error("Manifest repository URL is incorrect.");
 }
 if (manifest.author?.name !== "Jinghao-coding" || manifest.interface?.developerName !== "Jinghao-coding") {
   throw new Error("Developer attribution is missing.");
+}
+for (const icon of ["logo", "composerIcon"]) {
+  await fs.access(path.resolve(pluginRoot, manifest.interface[icon]));
+}
+const cover = "examples/readme/figweft-cover.png";
+await fs.access(path.join(root, cover));
+for (const filename of ["README.md", "README.zh-CN.md"]) {
+  const readme = await fs.readFile(path.join(root, filename), "utf8");
+  if (!readme.includes(`](${cover})`)) throw new Error(`${filename} is missing the shared FigWeft cover.`);
 }
 for (const relativePath of [
   "README.md",
@@ -213,7 +225,10 @@ const requiredSkills = [
   "audit-scientific-figure",
   "correct-scientific-figure",
   "design-scientific-figure",
+  "draw-in-jupyter",
   "edit-powerpoint-live",
+  "edit-word-document",
+  "plot-research-data",
   "recreate-scientific-figure",
   "recreate-scientific-figure-in-drawio",
 ];

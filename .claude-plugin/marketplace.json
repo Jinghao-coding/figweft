@@ -8,10 +8,10 @@
     {
       "name": "figweft",
       "source": "./",
-      "description": "Design or recreate editable scientific figures in draw.io, PowerPoint, or WPS with bounded batch drawing, adaptive module routing, and model feedback at quality checkpoints."
+      "description": "Let your agent draw an original scientific diagram, edit a figure in draw.io, WPS or PowerPoint, or plot research data with Python and Jupyter."
     }
   ],
   "metadata": {
-    "description": "Local scientific figure editing in draw.io, PowerPoint and WPS."
+    "description": "Scientific drawing and data plotting with AI agents."
   }
 }

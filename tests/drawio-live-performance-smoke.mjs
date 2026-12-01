@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import { createInterface } from "node:readline";
 import { promises as fs } from "node:fs";
 import net from "node:net";
@@ -19,7 +20,9 @@ const output = await fs.mkdtemp(path.join(os.tmpdir(), "drawio-performance-"));
 // Empty fixture bypasses the first-run welcome dialog; every actual drawing
 // object is still created live by the tested graph API operations below.
 const blankPath = path.join(output, "empty-fixture.drawio");
-await fs.writeFile(blankPath, '<mxfile><diagram id="perf" name="Performance verification"><mxGraphModel><root><mxCell id="0"/><mxCell id="1" parent="0"/></root></mxGraphModel></diagram></mxfile>');
+const blankRoot = '<mxCell id="0"/><mxCell id="1" parent="0"/>';
+const otherCell = '<mxCell id="other-node" value="Keep this label" vertex="1" parent="1"><mxGeometry x="20" y="20" width="70" height="30" as="geometry"/></mxCell>';
+await fs.writeFile(blankPath, `<mxfile><diagram id="perf" name="Performance verification"><mxGraphModel><root>${blankRoot}</root></mxGraphModel></diagram><diagram id="other-page" name="Appendix"><mxGraphModel><root>${blankRoot}${otherCell}</root></mxGraphModel></diagram></mxfile>`);
 const port = await new Promise((resolve, reject) => {
   const server = net.createServer();
   server.once("error", reject);
@@ -126,8 +129,107 @@ try {
   const reload = await call("drawio_live_reload_from_disk", { file_path: blankPath });
   assert.equal(reload.structuredContent.verified, true);
   assert.equal((await call("drawio_live_inspect")).structuredContent.total, 1);
+  const savedPath = path.join(output, "edited-document.drawio");
+  await call("drawio_live_draw_sequence", { operations: [{ type: "update", id: "disk-cell", label: "Edited on canvas" }], screenshot_after: false });
+  const saved = await call("drawio_live_save_snapshot", { output_path: savedPath });
+  assert.equal(saved.structuredContent.pages, 2);
+  const savedDocument = await fs.readFile(savedPath, "utf8");
+  assert.equal([...savedDocument.matchAll(/<diagram\b/g)].length, 2, "Saving the open document must keep its other pages");
+  for (const value of ['id="perf"', 'name="Appendix"', 'id="other-page"', 'value="Edited on canvas"', 'value="Keep this label"']) assert.ok(savedDocument.includes(value), value);
+  const pagePath = path.join(output, "single-page.drawio");
+  const page = await call("drawio_live_save_snapshot", { output_path: pagePath, current_page_only: true, page_name: "One page" });
+  assert.equal(page.structuredContent.pages, 1);
+  const singlePage = await fs.readFile(pagePath, "utf8");
+  assert.match(singlePage, /name="One page"/);
+  assert.match(singlePage, /value="Edited on canvas"/);
+  assert.doesNotMatch(singlePage, /other-page/);
+  await assert.rejects(call("drawio_live_save_snapshot", {
+    output_path: blankPath, current_page_only: true, overwrite: true,
+  }), /separate output file/);
+  assert.equal(await fs.readFile(blankPath, "utf8"), changed);
+  await call("drawio_live_draw_sequence", { operations: [
+    { type: "shape", id: "anchor", label: "<b>标题</b> ABC", x: 160, y: 50, width: 120, height: 44, fill_color: "#dae8fc", font_family: "PingFang SC", convert_to_svg: true },
+    { type: "shape", id: "caption", label: "Caption", x: 12, y: 130, width: 64, height: 30 },
+    { type: "update", id: "caption", font_family: "FigWeft Missing Font", font_size: 14, text_align: "left", vertical_align: "top" },
+  ], screenshot_after: false });
+  const aligned = (await call("drawio_live_align_cells", { cell_ids: ["anchor", "caption"], alignment: "center", anchor_id: "anchor" })).structuredContent;
+  assert.equal(aligned.target_coordinate, 220);
+  assert.equal(aligned.cells[0].geometry.x, 160);
+  assert.equal(aligned.cells[1].geometry.x, 188);
+  const caption = (await call("drawio_live_inspect_fonts", { cell_id: "caption" })).structuredContent;
+  assert.equal(caption.requested_family, "FigWeft Missing Font");
+  assert.ok(caption.rendered_families.length && !caption.rendered_families.includes(caption.requested_family));
+  const anchor = (await call("drawio_live_inspect_fonts", { cell_id: "anchor" })).structuredContent;
+  assert.ok(anchor.rendered_families.some(name => /PingFang/i.test(name)) || process.platform !== "darwin");
+  const sampleImage = path.join(output, "image.png");
+  await fs.copyFile(path.join(root, "officejs/assets/icon-32.png"), sampleImage);
+  await call("drawio_live_add_image", {
+    id: "embedded-image", image_path: sampleImage, x: 350, y: 60, width: 32, height: 32,
+    raster_reason: "Preserve the original icon pixels.", source_is_tightly_cropped: true,
+    atomic_raster_unit: true, contains_reconstructable_content: false, decomposition_note: "The source contains only the icon.",
+  });
+  const styled = path.join(output, "typography.drawio");
+  await call("drawio_live_save_snapshot", { output_path: styled });
+  const styledXml = await fs.readFile(styled, "utf8");
+  for (const property of ["fontFamily=FigWeft Missing Font", "fontSize=14", "align=left", "verticalAlign=top", "fillColor=#dae8fc"]) assert.ok(styledXml.includes(property), property);
+  const svgPath = path.join(output, "typography.svg");
+  await promisify(execFile)(process.execPath, [path.join(root, "scripts/figweft.mjs"), "file", "export", "--json",
+    JSON.stringify({ input_path: styled, output_path: svgPath, format: "svg" })], {
+    env: { ...process.env, FIGWEFT_ALLOWED_ROOT: output }, timeout: 120000,
+  });
+  const svg = await fs.readFile(svgPath, "utf8");
+  const nativeLabels = [...svg.matchAll(/<text\b[^>]*>([\s\S]*?)<\/text>/g)].map(match => match[1].replace(/<[^>]+>/g, ""));
+  assert.ok(nativeLabels.includes("标题 ABC"), "A reader supporting native SVG text can read the formatted label");
+  const originalBytes = await fs.readFile(sampleImage);
+  assert.ok(svg.includes("data:image/png;base64," + originalBytes.toString("base64")), "The exported SVG must carry all source image bytes");
+  const series = Array.from({ length: 3 }, (_, i) => [
+    { type: "shape", id: "replica-" + i, x: 30 + i * 6, y: 220 - i * 6, width: 80, height: 50 },
+    { type: "shape", id: "row-" + i, x: 140 + 80 * i, y: 215 + (i === 1 ? 6 : 0), width: 40, height: 30 },
+    { type: "shape", id: "centered-" + i, x: 140 + 80 * i, y: 295 - i * 3, width: 40, height: 30 + i * 6 },
+  ]).flat();
+  await call("drawio_live_draw_sequence", { operations: series, screenshot_after: false });
+  const findings = (await call("drawio_live_audit_figure")).structuredContent.findings;
+  const misaligned = findings.filter(item => item.category === "repeated-series-misalignment");
+  assert.deepEqual(misaligned.map(item => item.objects.toSorted()), [["row-0", "row-1", "row-2"]]);
+  assert.ok(!findings.some(item => item.category.startsWith("repeated-series") && item.objects.includes("replica-0")));
+  await call("drawio_live_draw_sequence", { operations: [
+    { type: "line", id: "dispatch-out", begin_x: 440, begin_y: 290, end_x: 540, end_y: 350 },
+    { type: "line", id: "dispatch-in", begin_x: 540, begin_y: 290, end_x: 440, end_y: 350 },
+    { type: "line", id: "stray-line", begin_x: 500, begin_y: 282, end_x: 500, end_y: 360 },
+  ], screenshot_after: false });
+  const exchange = { edge_ids: ["dispatch-in", "dispatch-out"], reason: "The source shows a two-rank exchange." };
+  const inspectStroke = async () => (await call("drawio_live_inspect", {
+    cell_ids: ["dispatch-out"], include_line_styles: true,
+  })).structuredContent.cells[0];
+  const originalLine = await inspectStroke();
+  await call("drawio_live_update_cell", { id: "dispatch-out", stroke_width: 3.5, stroke_color: "#314159", dashed: true, end_arrow: "block", end_arrow_size: 15, end_arrow_filled: false });
+  const restyled = await inspectStroke();
+  assert.deepEqual(restyled.geometry, originalLine.geometry);
+  assert.deepEqual(restyled.line_style, {
+    stroke_width: 3.5, unit: "canvas", stroke_color: "#314159", dashed: true, dash_pattern: "3 3", start_arrow: "none", end_arrow: "block",
+    start_arrow_size: originalLine.line_style.start_arrow_size, start_arrow_filled: originalLine.line_style.start_arrow_filled,
+    end_arrow_size: 15, end_arrow_filled: false,
+  });
+  await call("drawio_live_draw_sequence", { operations: [{ type: "update", id: "dispatch-out", stroke_width: 2 }], screenshot_after: false });
+  assert.deepEqual((await inspectStroke()).line_style, { ...restyled.line_style, stroke_width: 2 });
+  const routed = (await call("drawio_live_audit_figure", { intentional_crossings: [exchange] })).structuredContent;
+  assert.deepEqual(routed.intentional_crossings.map(item => item.edge_ids.toSorted()), [exchange.edge_ids]);
+  assert.ok(routed.findings.some(item => item.category === "connector-crossing" && item.objects.includes("stray-line")));
+  const route = { id: "editable-route", source: "row-0", target: "row-1", label: "dispatch", end_arrow: "open", waypoints: [{ x: 200, y: 90 }, { x: 260, y: 90 }] };
+  await call("drawio_live_add_edge", route);
+  const inspectRoute = async () => (await call("drawio_live_inspect", { cell_ids: [route.id], include_line_styles: true })).structuredContent.cells[0];
+  const beforeRoute = await inspectRoute();
+  await call("drawio_live_update_cell", { id: route.id, target: "row-2", waypoint: { index: 1, y: 110 } });
+  const afterRoute = await inspectRoute();
+  assert.equal(afterRoute.id, beforeRoute.id);
+  assert.equal(afterRoute.source, beforeRoute.source);
+  assert.equal(afterRoute.target, "row-2");
+  assert.equal(afterRoute.label, beforeRoute.label);
+  assert.deepEqual(afterRoute.line_style, beforeRoute.line_style);
+  assert.deepEqual(afterRoute.geometry.points, [route.waypoints[0], { x: 260, y: 110 }]);
+  console.log("Verified an existing connector retained its ID and style after rebinding one terminal and moving one waypoint.");
   await call("drawio_live_clear", { confirm: true });
-  console.log("Verified a real external file change on the visible draw.io canvas.");
+  console.log("Verified two-page save, single-page export, anchored alignment, actual rendered fonts, and native SVG text in draw.io Desktop.");
   const initial = (await call("drawio_live_inspect")).structuredContent;
   assert.equal(initial.total, 0, "Refuse to alter any existing diagram");
   const summaries = {};

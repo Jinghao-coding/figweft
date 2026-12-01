@@ -1,0 +1,284 @@
+{
+  "source_measurements": {
+    "smallep-rail": {
+      "source": "ep-ref.png",
+      "start": {
+        "x": 46,
+        "y": 213
+      },
+      "end": {
+        "x": 46,
+        "y": 594
+      },
+      "detected": true,
+      "samples": 382,
+      "width_px": 2.33,
+      "color_estimate": "#000000",
+      "ink_coverage": 1,
+      "ink_runs": 1,
+      "pattern": "continuous",
+      "reference_size_px": [
+        1010,
+        830
+      ],
+      "figure": "https://www.usenix.org/system/files/osdi26-wang-wenxin.pdf#page=8"
+    },
+    "steervte-residual": {
+      "source": "steervte-reference.png",
+      "start": {
+        "x": 1015,
+        "y": 408
+      },
+      "end": {
+        "x": 1033,
+        "y": 408
+      },
+      "detected": true,
+      "samples": 19,
+      "width_px": 2.31,
+      "color_estimate": "#000000",
+      "ink_coverage": 1,
+      "ink_runs": 1,
+      "pattern": "continuous",
+      "reference_size_px": [
+        1200,
+        626
+      ],
+      "figure": "https://arxiv.org/html/2606.23254v2#S3.F2"
+    },
+    "steervte-text": {
+      "source": "steervte-reference.png",
+      "start": {
+        "x": 1008,
+        "y": 432
+      },
+      "end": {
+        "x": 1008,
+        "y": 475
+      },
+      "detected": true,
+      "samples": 44,
+      "width_px": 2.14,
+      "color_estimate": "#808080",
+      "ink_coverage": 0.591,
+      "ink_runs": 5,
+      "pattern": "interrupted",
+      "reference_size_px": [
+        1200,
+        626
+      ],
+      "figure": "https://arxiv.org/html/2606.23254v2#S3.F2"
+    }
+  },
+  "native_wps_lines": {
+    "dispatch-cross-a": {
+      "slide_index": 5,
+      "expected_width_pt": 1.65,
+      "dash": "solid",
+      "arrow": "triangle"
+    },
+    "dispatch-cross-b": {
+      "slide_index": 5,
+      "expected_width_pt": 1.65,
+      "dash": "solid",
+      "arrow": "triangle"
+    },
+    "combine-cross-a": {
+      "slide_index": 5,
+      "expected_width_pt": 1.65,
+      "dash": "solid",
+      "arrow": "triangle"
+    },
+    "combine-cross-b": {
+      "slide_index": 5,
+      "expected_width_pt": 1.65,
+      "dash": "solid",
+      "arrow": "triangle"
+    },
+    "cross-1": {
+      "slide_index": 6,
+      "expected_width_pt": 1.75,
+      "dash": "solid",
+      "arrow": "open"
+    },
+    "cross-2": {
+      "slide_index": 6,
+      "expected_width_pt": 1.75,
+      "dash": "solid",
+      "arrow": "open"
+    },
+    "cross-M": {
+      "slide_index": 6,
+      "expected_width_pt": 1.75,
+      "dash": "solid",
+      "arrow": "open"
+    },
+    "text-cross-1": {
+      "slide_index": 6,
+      "expected_width_pt": 1.07,
+      "dash": "dash",
+      "arrow": "open"
+    },
+    "text-cross-2": {
+      "slide_index": 6,
+      "expected_width_pt": 1.07,
+      "dash": "dash",
+      "arrow": "open"
+    },
+    "text-cross-3": {
+      "slide_index": 6,
+      "expected_width_pt": 1.07,
+      "dash": "dash",
+      "arrow": "open"
+    },
+    "text-cross-N": {
+      "slide_index": 6,
+      "expected_width_pt": 1.07,
+      "dash": "dash",
+      "arrow": "open"
+    }
+  },
+  "width_edit": {
+    "slide_index": 6,
+    "shape": "cross-2",
+    "before_pt": 1.75,
+    "test_pt": 3.0,
+    "restored_pt": 1.75,
+    "wps_render_difference": {
+      "slide_size_px": [
+        945,
+        532
+      ],
+      "changed_bounds_px": [
+        665,
+        228,
+        712,
+        244
+      ],
+      "pixels_with_channel_difference_above_20": 250,
+      "measured_shaft_width_px": {
+        "before": 2.01,
+        "thicker": 3.53
+      }
+    },
+    "repeat_scan_on_delivered_capture": {
+      "input_path": "examples/paper-figures/neurips26-steervte-wps.png",
+      "start": {
+        "x": 683,
+        "y": 235
+      },
+      "end": {
+        "x": 697,
+        "y": 235
+      },
+      "radius": 6
+    }
+  },
+  "figures": {
+    "osdi26-smallep": {
+      "drawio": "osdi26-smallep.drawio",
+      "rendered": "osdi26-smallep.png",
+      "wps_preview": "osdi26-smallep-wps.png",
+      "published": "https://www.usenix.org/system/files/osdi26-wang-wenxin.pdf#page=8",
+      "relationship": "Two ranks exchange and then return expert tokens.",
+      "drawing_prompt": "Recreate Figure 6 with aligned expert bins in the two rank columns. Keep both cross-rank diagonals and their solid arrowheads. On a WPS comparison slide, leave the four exchange arrows individually selectable.",
+      "inspect": [
+        "dispatch-cross-a",
+        "dispatch-cross-b",
+        "combine-cross-a",
+        "combine-cross-b"
+      ],
+      "slide": 5
+    },
+    "neurips26-steervte": {
+      "drawio": "neurips26-steervte.drawio",
+      "rendered": "neurips26-steervte.png",
+      "wps_preview": "neurips26-steervte-wps.png",
+      "published": "https://arxiv.org/html/2606.23254v2#S3.F2",
+      "relationship": "Three residual paths and four text-conditioning branches feed different backbone blocks.",
+      "drawing_prompt": "Trace the gray text bus to each of the four backbone blocks and the three black residual links from the adapter. Keep open arrowheads and curve the two sampled-latent branches. Expose the seven block inputs as native lines in the WPS detail.",
+      "inspect": [
+        "cross-1",
+        "cross-2",
+        "cross-M",
+        "text-cross-1",
+        "text-cross-2",
+        "text-cross-3",
+        "text-cross-N"
+      ],
+      "slide": 6
+    }
+  },
+  "native_wps_deck": {
+    "file": "paper-figures-editable.pptx",
+    "backend": "FigWeft WPS PPTX working copy",
+    "renderer": "WPS Presentation for macOS",
+    "slides": [
+      {
+        "slide": 1,
+        "shapes": 147,
+        "connectors": 46,
+        "groups": 12,
+        "pictures": 0
+      },
+      {
+        "slide": 2,
+        "shapes": 236,
+        "connectors": 67,
+        "groups": 36,
+        "pictures": 5
+      },
+      {
+        "slide": 3,
+        "shapes": 59,
+        "connectors": 8,
+        "groups": 8,
+        "pictures": 0
+      },
+      {
+        "slide": 4,
+        "shapes": 40,
+        "connectors": 18,
+        "groups": 5,
+        "pictures": 0
+      },
+      {
+        "slide": 5,
+        "shapes": 76,
+        "connectors": 12,
+        "groups": 8,
+        "pictures": 1
+      },
+      {
+        "slide": 6,
+        "shapes": 67,
+        "connectors": 32,
+        "groups": 14,
+        "pictures": 1
+      }
+    ],
+    "edit_checks_on_copies": [
+      {
+        "slide": 3,
+        "shape": "cfg",
+        "action": "Edit label in WPS, save and reopen",
+        "before": "borgcfg",
+        "after": "WPS-EDIT"
+      },
+      {
+        "slide": 1,
+        "shape": "s-in-a",
+        "action": "Move module in WPS, save and reopen",
+        "before_left_pt": 268.2,
+        "after_left_pt": 289.2
+      },
+      {
+        "slide": 6,
+        "shape": "cross-2",
+        "action": "Change native connector width with FigWeft and compare WPS renders",
+        "before_width_pt": 1.75,
+        "after_width_pt": 3.0
+      }
+    ]
+  }
+}

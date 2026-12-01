@@ -24,11 +24,22 @@ export function sourceExportTool(name, extension) {
 
 export async function exportSource(args, extension) {
   if (path.extname(args.input_path).toLowerCase() !== extension) throw new Error("Expected a " + extension + " input.");
-  const candidates = process.env.FIGWEFT_PYTHON ? [[process.env.FIGWEFT_PYTHON]] :
+  return runPythonJson(exporter, [path.resolve(args.input_path), path.resolve(args.output_path)]);
+}
+
+export async function runPythonJson(script, argv, python, input) {
+  const candidates = python ? [[python.executable, ...python.args]] : process.env.FIGWEFT_PYTHON ? [[process.env.FIGWEFT_PYTHON]] :
     process.platform === "win32" ? [["py", "-3"], ["python"]] : [["python3"]];
   for (const [command, ...prefix] of candidates) {
     try {
-      const { stdout } = await execute(command, [...prefix, exporter, path.resolve(args.input_path), path.resolve(args.output_path)], { windowsHide: true });
+      const job = execute(command, [...prefix, script, ...argv], {
+        windowsHide: true, ...(input === undefined ? {} : { maxBuffer: 16 * 1024 * 1024 }),
+      });
+      if (input !== undefined) {
+        job.child.stdin.on("error", () => {}); // A failed interpreter can exit before reading stdin.
+        job.child.stdin.end(input, "utf8");
+      }
+      const { stdout } = await job;
       return JSON.parse(stdout);
     } catch (error) {
       if (error.code !== "ENOENT") throw new Error(error.stderr?.trim() || error.message);

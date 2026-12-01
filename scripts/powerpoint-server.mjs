@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { existsSync, promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pythonWith } from "./python-runtime.mjs";
 import { exportSource, sourceExportTool } from "./source-export.mjs";
 import { checkFileArgs, atomicWrite, readImage } from "./file-access.mjs";
 import { createInterface } from "node:readline";
@@ -14,7 +15,7 @@ import { planReconstruction, reconstructionPlanTool } from "./adaptive-planner.m
 
 const execFileAsync = promisify(execFile);
 const SERVER_NAME = "figweft-ppt";
-const SERVER_VERSION = "2.0.0";
+const SERVER_VERSION = "2.0.1";
 const SUPPORTED_PROTOCOLS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE_PATH = path.join(SCRIPT_DIR, "powerpoint-bridge.ps1");
@@ -64,7 +65,10 @@ const textFrameProperties = {
   text_autofit: { type: "string", enum: ["none", "shrink_text", "grow_shape"], default: "none" },
 };
 
+const arrowDimension = { type: "string", enum: ["small", "medium", "large"], description: "Relative arrowhead dimension, independent of shaft weight." };
 const lineStyleProperties = {
+  start_arrow_length: arrowDimension, start_arrow_width: arrowDimension,
+  end_arrow_length: arrowDimension, end_arrow_width: arrowDimension,
   line_color: { type: "string", pattern: "^#?[0-9A-Fa-f]{6}$" },
   line_width: { type: "number", minimum: 0, maximum: 50 },
   line_transparency: { type: "number", minimum: 0, maximum: 100 },
@@ -185,6 +189,7 @@ const tools = [
         max_slides: { type: "integer", minimum: 1, maximum: 500, default: 100 },
         max_shapes_per_slide: { type: "integer", minimum: 1, maximum: 1000, default: 200 },
         include_text: { type: "boolean", default: true },
+        include_line_styles: { type: "boolean", description: "Read line width in points, color and dash. Saved PPTX inspection also returns arrowhead shape and size, theme-derived widths, and both native connector terminals." },
       },
       additionalProperties: false,
     },
@@ -604,6 +609,10 @@ const tools = [
       properties: {
         ...shapeTargetProperties,
         new_name: { type: "string" },
+        source_name: { type: "string", description: "Reconnect the start of this connector to the named shape on this slide." },
+        target_name: { type: "string", description: "Reconnect the end of this connector to the named shape on this slide." },
+        source_site: { type: "integer", minimum: 1, description: "Source site, 1=top, 2=right, 3=bottom, 4=left in OOXML and Office.js. Windows PowerPoint COM uses the shape’s native 1-based index." },
+        target_site: { type: "integer", minimum: 1, description: "Target site, using the same numbering as source_site." },
         text: { type: "string" },
         ...positionProperties,
         rotation: { type: "number", minimum: -360, maximum: 360 },
@@ -656,8 +665,22 @@ const tools = [
     },
   },
   {
+    name: "powerpoint_verify_wps_slide",
+    description: "Inspect the selected slide in WPS Presentation itself. On macOS capture the WPS window, on Windows export via WPS COM. Close the temporary verification copy and return its PNG.",
+    inputSchema: {
+      type: "object",
+      required: ["slide_index", "output_path"],
+      properties: {
+        slide_index: { type: "integer", minimum: 1 },
+        output_path: { type: "string", description: "Absolute path for the WPS verification PNG." },
+        overwrite: { type: "boolean", default: false },
+      },
+      additionalProperties: false,
+    },
+  },
+  {
     name: "powerpoint_export_slide_image",
-    description: "Export one slide through PowerPoint's renderer to PNG or JPG and return it for visual inspection.",
+    description: "Export one slide using the selected renderer. The OOXML backend uses LibreOffice and Poppler. Use powerpoint_verify_wps_slide to inspect WPS rendering.",
     inputSchema: {
       type: "object",
       required: ["slide_index", "output_path"],
@@ -687,12 +710,13 @@ const tools = [
   },
   {
     name: "powerpoint_close_presentation",
-    description: "Close only the active presentation, either saving or discarding its unsaved changes. Requires confirm=true; use carefully when other user decks are open.",
+    description: "Close a presentation with explicit confirmation. Supply the preview_id from a WPS preview to close just that snapshot.",
     inputSchema: {
       type: "object",
       required: ["confirm"],
       properties: {
         confirm: { const: true },
+        preview_id: { type: "string", description: "Identify a WPS snapshot created by this tool." },
         save_changes: { type: "string", enum: ["discard", "save"], default: "discard" },
         output_path: { type: "string", description: "Optional absolute .pptx path used when save_changes=save and the deck has no file path." },
         overwrite: { type: "boolean", default: false },
@@ -740,47 +764,10 @@ function powershellExecutable() {
   return candidate && existsSync(candidate) ? candidate : "powershell.exe";
 }
 
-let cachedOoxmlPython;
-
-async function ooxmlPythonExecutable() {
-  if (cachedOoxmlPython) return cachedOoxmlPython;
-  const candidates = [
-    { executable: process.env.FIGWEFT_PYTHON, args: [] },
-    { executable: path.join(os.homedir(), ".local", "share", "figweft", "python", process.platform === "win32" ? "Scripts/python.exe" : "bin/python3"), args: [] },
-    { executable: path.join(SCRIPT_DIR, ".venv", process.platform === "win32" ? "Scripts/python.exe" : "bin/python3"), args: [] },
-    {
-      executable: process.platform === "win32"
-        ? path.join(os.homedir(), ".cache", "codex-runtimes", "codex-primary-runtime", "dependencies", "python", "python.exe")
-        : path.join(os.homedir(), ".cache", "codex-runtimes", "codex-primary-runtime", "dependencies", "python", "bin", "python3"),
-      args: [],
-    },
-    {
-      executable: process.platform === "win32"
-        ? path.join(os.homedir(), ".cache", "codex-runtimes", "codex-primary-runtime", "dependencies", "python", "bin", "python.exe")
-        : null,
-      args: [],
-    },
-    { executable: process.platform === "win32" ? "python.exe" : "python3", args: [] },
-    { executable: process.platform === "win32" ? "py.exe" : "/opt/homebrew/bin/python3", args: process.platform === "win32" ? ["-3"] : [] },
-    { executable: process.platform === "win32" ? null : "/usr/local/bin/python3", args: [] },
-  ].filter((candidate) => candidate.executable);
-  const failures = [];
-  for (const candidate of candidates) {
-    try {
-      await execFileAsync(candidate.executable, [...candidate.args, "-c", "import pptx; print(pptx.__version__)"], { encoding: "utf8", maxBuffer: 1024 * 1024 });
-      cachedOoxmlPython = candidate;
-      return candidate;
-    } catch (error) {
-      failures.push(`${candidate.executable}${candidate.args.length ? ` ${candidate.args.join(" ")}` : ""}: ${String(error.message || error).split("\n")[0]}`);
-    }
-  }
-  throw new Error(`The PowerPoint/WPS OOXML backend requires Python with python-pptx. Run install.sh on macOS/Linux or set FIGWEFT_PYTHON. Checked: ${failures.join("; ")}`);
-}
-
 async function runOoxmlBridge(action, args = {}) {
   if (!existsSync(OOXML_BRIDGE_PATH)) throw new Error(`OOXML presentation bridge is missing: ${OOXML_BRIDGE_PATH}`);
   const payload = JSON.stringify({ action, arguments: args });
-  const launcher = await ooxmlPythonExecutable();
+  const launcher = await pythonWith("pptx", "PowerPoint/WPS requires Python with python-pptx.");
   try {
     // stdin avoids the Windows command-line size limit for object batches.
     const { stdout } = await new Promise((resolve, reject) => {
@@ -1310,13 +1297,15 @@ async function handleTool(name, args = {}) {
     powerpoint_update_shape: "update_shape",
     powerpoint_delete_shape: "delete_shape",
     powerpoint_export_slide_image: "export_slide_image",
+    powerpoint_verify_wps_slide: "verify_wps_slide",
     powerpoint_save: "save",
     powerpoint_close_presentation: "close_presentation",
     powerpoint_quit_application: "quit_application",
   };
   const action = actionMap[name];
   if (!action) throw new Error(`Unknown tool: ${name}`);
-  const value = await runBridge(action, args);
+  const wpsPreview = action === "verify_wps_slide" || (action === "close_presentation" && args.preview_id !== undefined);
+  const value = await runBridge(action, wpsPreview ? { ...args, host_application: "wps" } : args);
   if (name === "powerpoint_get_capabilities") {
     const availableTools = new Set(tools.map((tool) => tool.name));
     const familyToolMap = {
@@ -1346,7 +1335,7 @@ async function handleTool(name, args = {}) {
       native_first_policy: "If PowerPoint exposes the semantic object and an MCP tool exists, native reconstruction is mandatory. Every picture must be one atomic irreducible raster unit with a decomposition note and must pass powerpoint_audit_figure.",
     };
   }
-  if (name === "powerpoint_export_slide_image") {
+  if (name === "powerpoint_export_slide_image" || name === "powerpoint_verify_wps_slide") {
     const imageData = await fs.readFile(value.output_path, { encoding: "base64" });
     return { value, imageData, mimeType: value.mime_type };
   }

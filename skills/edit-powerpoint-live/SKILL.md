@@ -11,6 +11,14 @@ For complex reconstruction, read [Adaptive reconstruction workflow](../recreate-
 
 ## Select the host backend
 
+A request to redraw a paper figure in WPS or PowerPoint, including “用 WPS 重绘” or “像 draw.io 一样画”, calls for native diagram objects. Use `powerpoint_draw_sequence` to draw module shapes, labels and connectors on a blank slide. Preserve the paper’s scene photographs as separate pictures. On comparison slides use the original crop on the reference side and native objects on the reconstruction side. If the request names just one line in an existing slide, edit that line and preserve the surrounding artwork.
+
+Read widths in points with `powerpoint_inspect` and `include_line_styles=true`. Change a named line using `powerpoint_update_shape` and `line_width`. Reopen a test copy, select an interior label or connector and verify the requested edit after saving. [SmallEP and SteerVTE cases](../../examples/paper-figures/stroke-comparison.json)
+
+Use `start_arrow_length`, `start_arrow_width`, `end_arrow_length` and `end_arrow_width` to size each tip independently of the shaft. Choose `small`, `medium` or `large`, then check the result at the figure’s reading size. On the Office.js backend, set tip sizes when drawing the line and recreate the composite to change them later. For a broad two-way transfer arrow like Ray’s, use a native `left_right_arrow` shape with a white fill and a dark outline.
+
+When inspecting a saved PPTX through the OOXML backend, `include_line_styles=true` also reports each connector’s `connections.source` and `connections.target`. Confirm that each functional endpoint names the intended module. A null endpoint on a free-standing callout can be intentional. Move the module in a working copy to check attachment in the target application.
+
 Call `powerpoint_status` and `powerpoint_get_capabilities` with `host_application=auto` unless the user explicitly chooses `powerpoint` or `wps`. Apply these backend rules:
 
 - Windows Microsoft PowerPoint: use the live COM backend.
@@ -77,7 +85,9 @@ Use the design specification or inspect the reference. Record stable module ids,
 
 ## Choose the intended edit scope
 
-For a presentation, keep the title, body and requested labels editable. Keep complex illustrations as one picture or a few complete regions. Start with a few major objects and add more when a reader needs to edit the detail. Use a native table or chart for data that will change. Use the OOXML or COM backend when a single native chart is required.
+For OOXML template edits, target the existing text box or table cell by name and supply the revised text. Unchanged text retains its formatting and links. Specify `font_name` when the user wants to change the Chinese and Latin typefaces together.
+
+For slide composition with finished artwork, keep the title, body and requested labels editable. Place the supplied artwork as one picture or a few complete regions. Start with a few major objects and add more when a reader needs to edit the detail. Use a native table or chart for data that will change. Use the OOXML or COM backend when a single native chart is required.
 
 Pass `image_role=figure_panel` to `powerpoint_add_image` for a complete illustration. Give it a semantic name and descriptive alt text. Check its final dimensions, aspect ratio and readability. Count both slide-level objects and members inside groups when evaluating complexity.
 
@@ -88,7 +98,7 @@ When the user requests element-by-element editing, draw the requested components
 1. Establish slide size, margins, panel bounds, alignment anchors, spacing tokens, z-order, and connector lanes.
 2. Draw bounded batches from background to foreground with stable names. Prefer `powerpoint_draw_sequence` with `step_delay_ms=0`. Use planner batch limits when provided; keep uncertain modules small. In OOXML, prefer `checkpoint` refresh at meaningful boundaries or `fast` for one refresh after a low-risk batch. Use `per_object` and nonzero pacing only when the user wants an animation. Office.js synchronization remains required even with zero artificial delay.
 3. Use fixed text geometry, explicit margins, wrapping, alignment, and controlled autofit.
-4. Use attached connectors for semantic relationships in COM/OOXML. In Office.js, inspect the reported `connector_mode=geometry_backed`, use exact orthogonal routes and explicit endpoint clearances, and re-run the renderer gate after node movement.
+4. To reconnect one end of an existing arrow, use `powerpoint_update_shape` with the slide index, connector name and the new `source_name` or `target_name`. COM and OOXML expose native connectors. Office.js stores endpoint information for FigWeft-created connectors and recomputes their geometry when nodes move through the add-in. Verify the route after manual edits in PowerPoint.
 5. Apply start/end clearance so free arrowheads do not enter rectangles.
 6. Use exact align/distribute and table-layout tools instead of visual guessing.
 7. Group coherent modules while retaining individually editable members. Inspect a new uncertain motif before duplicating it.
@@ -98,7 +108,7 @@ When the user requests element-by-element editing, draw the requested components
 At a meaningful checkpoint:
 
 1. In OOXML mode, inspect the latest refresh result (`open_dispatched`, `document_open_verified`, `refresh_verified`). Call `powerpoint_refresh` only when pending changes have not already been refreshed by the sequence. When WPS has the older revision open and the user wants to see the changes, call `powerpoint_refresh` with `preview_copy=true` for a separate, verifiable preview.
-2. Export the current slide through `powerpoint_export_slide_image`.
+2. For WPS renderer review, call `powerpoint_verify_wps_slide` with the slide index and an absolute PNG output path. Inspect its image and `close_verified` result. If the workflow opened a separate WPS snapshot using `preview_copy=true`, close that snapshot by passing its `preview_id` and `confirm=true` to `powerpoint_close_presentation`. For other renderers use `powerpoint_export_slide_image`.
 3. Run `powerpoint_audit_figure` and inspect named objects.
 4. Compare changed modules with the source and whole-slide context. Use `$audit-scientific-figure` for detailed review and `$correct-scientific-figure` when an explicit operation plan is needed; these phases do not require separate agents.
 5. Prioritize semantic/data/text and topology failures. Collect minor cosmetic corrections into a batch; fix affected objects and dependent connectors.

@@ -15,7 +15,9 @@ from __future__ import annotations
 import base64
 import copy
 import csv
+from difflib import SequenceMatcher
 import io
+from itertools import groupby
 import json
 import math
 import os
@@ -29,6 +31,7 @@ import tempfile
 import time
 import uuid
 
+import wps_preview
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
 from pptx.dml.color import RGBColor
@@ -36,6 +39,9 @@ from pptx.enum.chart import XL_CHART_TYPE, XL_LEGEND_POSITION
 from pptx.enum.dml import MSO_LINE_DASH_STYLE
 from pptx.enum.shapes import MSO_CONNECTOR, MSO_SHAPE, MSO_SHAPE_TYPE
 from pptx.enum.text import MSO_AUTO_SIZE, MSO_VERTICAL_ANCHOR, PP_ALIGN
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+from pptx.oxml import parse_xml
+from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement
 from pptx.util import Pt
 
@@ -632,7 +638,27 @@ def _load(writable: bool = True) -> tuple[dict, Path, Presentation]:
     state, path = _require_path(False)
     if writable and state.get("read_only") is True:
         raise PermissionError("The managed presentation was launched read_only=true. Reopen it as a working copy before editing.")
-    return state, path, Presentation(path)
+    prs = Presentation(path)
+    meta = state.setdefault("metadata", {})
+    # Resolve positional keys written by previous versions before slide insertion can shift them.
+    by_slide = meta.setdefault("by_slide", {})
+    slides = list(prs.slides)
+    for collection in ("rasters", "lines", "connectors"):
+        for shape_id, entry in meta.pop(collection, {}).items():
+            index = entry.get("slide_index", 0)
+            if 1 <= index <= len(slides):
+                page = by_slide.setdefault(str(slides[index - 1].slide_id), {})
+                page.setdefault(collection, {}).setdefault(shape_id, entry)
+    for index, info in meta.pop("slides", {}).items():
+        if 1 <= int(index) <= len(slides):
+            page = by_slide.setdefault(str(slides[int(index) - 1].slide_id), {})
+            for key, value in info.items():
+                page.setdefault(key, value)
+    return state, path, prs
+
+
+def _slide_metadata(state, slide):
+    return state.setdefault("metadata", {}).setdefault("by_slide", {}).setdefault(str(slide.slide_id), {})
 
 
 def _save(prs: Presentation, state: dict, path: Path, *, refresh: bool = True) -> None:
@@ -658,14 +684,22 @@ def _slide(prs: Presentation, index: int):
     return prs.slides[index - 1]
 
 
-def _shape(slide, args: dict):
+def _nested_shapes(shapes):
+    for shape in shapes:
+        yield shape
+        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+            yield from _nested_shapes(shape.shapes)
+
+
+def _shape(slide, args: dict, include_children=False):
     wanted_name = args.get("shape_name")
     wanted_id = args.get("shape_id")
-    matches = [
-        shape for shape in slide.shapes
-        if (wanted_name is not None and shape.name.lower() == str(wanted_name).lower())
-        or (wanted_id is not None and shape.shape_id == int(wanted_id))
-    ]
+    def matches_target(shape):
+        return ((wanted_name is not None and shape.name.lower() == str(wanted_name).lower())
+                or (wanted_id is not None and shape.shape_id == int(wanted_id)))
+    matches = [shape for shape in slide.shapes if matches_target(shape)]
+    if include_children and not matches:
+        matches = [shape for shape in _nested_shapes(slide.shapes) if matches_target(shape)]
     if len(matches) > 1:
         raise ValueError(f"Shape target is ambiguous because the semantic name is duplicated: {wanted_name}")
     if matches:
@@ -767,26 +801,37 @@ def _set_line(shape, args: dict) -> None:
         _set_alpha(solid_fill[0] if solid_fill is not None and len(solid_fill) else None, args["line_transparency"])
 
 
-def _set_arrow(shape, start_arrow: str = "none", end_arrow: str = "none") -> None:
-    if not hasattr(shape, "line"):
-        return
-    line = shape.line._get_or_add_ln()
-    for tag, kind in (("a:headEnd", start_arrow), ("a:tailEnd", end_arrow)):
-        existing = line.find(tag, line.nsmap)
-        if existing is None:
-            existing = OxmlElement(tag)
-            line.append(existing)
-        mapping = {"none": "none", "open": "arrow", "triangle": "triangle", "stealth": "stealth", "diamond": "diamond", "oval": "oval"}
-        existing.set("type", mapping.get(str(kind), "none"))
+ARROW_SIZE = {"small": "sm", "medium": "med", "large": "lg"}
+ARROW_SHAPE = {"none": "none", "open": "arrow", "triangle": "triangle", "stealth": "stealth", "diamond": "diamond", "oval": "oval"}
 
 
-def _get_arrow(shape, tag: str) -> str:
-    if not hasattr(shape, "line"):
-        return "none"
-    line = shape.line._get_or_add_ln()
-    element = line.find(tag, line.nsmap)
-    inverse = {"none": "none", "arrow": "open", "triangle": "triangle", "stealth": "stealth", "diamond": "diamond", "oval": "oval"}
-    return inverse.get(element.get("type") if element is not None else "none", "none")
+def _set_arrow(shape, args, default_end=None):
+    for side, tag in (("start", "headEnd"), ("end", "tailEnd")):
+        key = side + "_arrow"
+        kind = args.get(key)
+        if kind is None and default_end is not None:
+            kind = "none" if side == "start" else default_end
+        length, width = args.get(key + "_length"), args.get(key + "_width")
+        if kind is None and length is None and width is None:
+            continue
+        if not hasattr(shape, "line"):
+            raise ValueError(f"Shape {shape.name!r} does not support arrowhead styling")
+        line = shape.line._get_or_add_ln()
+        arrow = line.find(qn("a:" + tag))
+        if arrow is None:
+            # A partial edit must preserve a tip inherited from the shape's theme.
+            ref = shape._element.find(qn("p:style") + "/" + qn("a:lnRef"))
+            index = int(ref.get("idx", 0)) if ref is not None else 0
+            theme = _theme_lines(shape.part.slide) if index and default_end is None else []
+            inherited = theme[index - 1].find(qn("a:" + tag)) if 0 < index <= len(theme) else None
+            arrow = copy.deepcopy(inherited) if inherited is not None else OxmlElement("a:" + tag)
+            line.insert_element_before(arrow, *(("a:tailEnd", "a:extLst") if side == "start" else ("a:extLst",)))
+        if kind is not None:
+            arrow.set("type", ARROW_SHAPE[kind])
+        if length is not None:
+            arrow.set("len", ARROW_SIZE[length])
+        if width is not None:
+            arrow.set("w", ARROW_SIZE[width])
 
 
 def _apply_text_frame(text_frame, args: dict) -> None:
@@ -812,15 +857,25 @@ def _apply_text_frame(text_frame, args: dict) -> None:
         text_frame.vertical_anchor = valign[args["vertical_alignment"]]
     alignment = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT, "justify": PP_ALIGN.JUSTIFY}
     font_color = _rgb(args.get("font_color"))
+    update_font = any(args.get(k) is not None for k in ("font_name", "font_size", "bold", "italic", "font_color"))
     for paragraph in text_frame.paragraphs:
         if args.get("alignment") in alignment:
             paragraph.alignment = alignment[args["alignment"]]
+        if not update_font:
+            continue
         if not paragraph.runs:
             paragraph.add_run()
         for run in paragraph.runs:
             font = run.font
             if args.get("font_name") is not None:
-                font.name = str(args["font_name"])
+                face = str(args["font_name"])
+                font.name = face
+                props = run._r.get_or_add_rPr()
+                east_asian = props.find("a:ea", props.nsmap)
+                if east_asian is None:
+                    east_asian = OxmlElement("a:ea")
+                    props.latin.addnext(east_asian)
+                east_asian.set("typeface", face)
             if args.get("font_size") is not None:
                 font.size = _pt(args["font_size"])
             if args.get("bold") is not None:
@@ -831,10 +886,99 @@ def _apply_text_frame(text_frame, args: dict) -> None:
                 font.color.rgb = font_color
 
 
+def _edit_paragraph(paragraph, text: str) -> None:
+    old = paragraph.text
+    if old == text:
+        return
+    children = paragraph.content_children
+    if not children:
+        paragraph.append_text(text)
+        return
+    # Equal characters keep their original run, link, field, or line break.
+    # A replacement inherits the first character it replaces; typing at a
+    # boundary inherits the character immediately before the insertion point.
+    owners = [index for index, node in enumerate(children) for _ in node.text]
+    targets = []
+    for tag, start, end, new_start, new_end in SequenceMatcher(None, old, text, autojunk=False).get_opcodes():
+        if tag == "equal":
+            targets.extend((index, True) for index in owners[start:end])
+        elif new_end > new_start:
+            source = max(0, start - 1) if tag == "insert" else start
+            index = owners[source] if owners else 0
+            # Text inserted beside a page number or date is a separate run.
+            targets.extend([(index, children[index].tag == qn("a:r"))] * (new_end - new_start))
+    for node in children:
+        paragraph.remove(node)
+    offset = 0
+    for (owner, reusable), indexes in groupby(targets):
+        count = sum(1 for _ in indexes)
+        fragment = text[offset:offset + count]
+        offset += count
+        original = children[owner]
+        if reusable and fragment == original.text:
+            paragraph.insert_element_before(original, "a:endParaRPr")
+        else:
+            for i, part in enumerate(fragment.split("\v")):
+                if i:
+                    paragraph.add_br()
+                if part:
+                    run = paragraph.add_r(part)
+                    if original.rPr is not None:
+                        run.insert(0, copy.deepcopy(original.rPr))
+    if not text:
+        run = paragraph.add_r()
+        if children[0].rPr is not None:
+            run.insert(0, copy.deepcopy(children[0].rPr))
+
+
+def _edit_frame_text(frame, text: str) -> None:
+    if text == frame.text:
+        return
+    body = frame._txBody
+    paragraphs = list(body.p_lst)
+    lines = text.split("\n")
+    old_lines = [p.text for p in paragraphs]
+    matched = [None] * len(lines)
+    for _, i, end, j, limit in SequenceMatcher(None, old_lines, lines, autojunk=False).get_opcodes():
+        while i < end and j < limit:
+            # A new line can precede a lightly edited original in the same block.
+            if end - i != limit - j:
+                head = SequenceMatcher(None, old_lines[i], lines[j]).ratio()
+                tail = SequenceMatcher(None, old_lines[end - 1], lines[limit - 1]).ratio()
+                if tail > head:
+                    end -= 1
+                    limit -= 1
+                    matched[limit] = paragraphs[end]
+                    continue
+            matched[j] = paragraphs[i]
+            i += 1
+            j += 1
+    for p in paragraphs:
+        body.remove(p)
+    template = next((p for p in matched if p is not None), paragraphs[0])
+    for p, line in zip(matched, lines):
+        if p is None:
+            p = copy.deepcopy(template)
+            for node in p.content_children:
+                p.remove(node)
+            p.append_text(line)
+            first = next(iter(template.r_lst), None)
+            if first is not None and first.rPr is not None:
+                for run in p.r_lst:
+                    props = copy.deepcopy(first.rPr)
+                    for link in props.xpath("./a:hlinkClick | ./a:hlinkMouseOver"):
+                        props.remove(link)
+                    run.insert(0, props)
+        else:
+            _edit_paragraph(p, line)
+        body.append(p)
+        template = p
+
+
 def _set_text(shape, text: object, args: dict) -> None:
     if not getattr(shape, "has_text_frame", False):
         return
-    shape.text_frame.text = "" if text is None else str(text)
+    _edit_frame_text(shape.text_frame, "" if text is None else str(text))
     _apply_text_frame(shape.text_frame, args)
 
 
@@ -1017,20 +1161,91 @@ def action_new_presentation(args: dict) -> dict:
     }
 
 
+def _theme_lines(slide):
+    try:
+        theme = slide.slide_layout.slide_master.part.part_related_by(RT.THEME)
+    except KeyError:
+        return []
+    root = parse_xml(theme.blob)
+    return root.findall("/".join(qn("a:" + tag) for tag in ("themeElements", "fmtScheme", "lnStyleLst", "ln")))
+
+
+def _line_style(shape, theme_lines):
+    element = shape._element
+    direct = element.find(qn("p:spPr") + "/" + qn("a:ln"))
+    ref = element.find(qn("p:style") + "/" + qn("a:lnRef"))
+    index = int(ref.get("idx", 0)) if ref is not None else 0
+    theme = theme_lines[index - 1] if 0 < index <= len(theme_lines) else None
+    if direct is None and theme is None:
+        return None
+    levels = [("shape", direct), ("theme", theme)]
+    width, source = next(((float(ln.get("w")) / 12700, level) for level, ln in levels
+                          if ln is not None and ln.get("w") is not None), (None, "inherited"))
+
+    def child(*tags):
+        for _, ln in levels:
+            if ln is not None:
+                for tag in tags:
+                    part = ln.find(qn("a:" + tag))
+                    if part is not None:
+                        return part
+        return None
+
+    fill = child("solidFill", "noFill", "gradFill", "pattFill")
+    color = fill[0] if fill is not None and fill.tag == qn("a:solidFill") and len(fill) else None
+    if color is not None and color.get("val") == "phClr" and ref is not None and len(ref):
+        color = ref[0]
+    dash = child("prstDash", "custDash")
+    dash_names = {"dot": "round_dot", "sysDot": "round_dot", "sysDash": "square_dot", "dashDot": "dash_dot",
+                  "lgDash": "long_dash", "lgDashDot": "long_dash_dot", "lgDashDotDot": "long_dash_dot_dot"}
+    pattern = "solid" if dash is None else dash.get("val", "custom")
+    result = {"line_width": width, "unit": "pt", "width_source": source,
+              "line_color": "#" + color.get("val") if color is not None and color.tag == qn("a:srgbClr") else None,
+              "line_dash": dash_names.get(pattern, pattern)}
+    if color is not None and color.tag == qn("a:schemeClr"):
+        result["theme_color"] = color.get("val")
+    if fill is not None:
+        result["visible"] = fill.tag != qn("a:noFill")
+    for tag, field in (("headEnd", "start_arrow"), ("tailEnd", "end_arrow")):
+        tip = child(tag)
+        kind = tip.get("type", "none") if tip is not None else "none"
+        result[field] = "open" if kind == "arrow" else kind
+        if kind != "none":
+            for attr, label in (("len", "length"), ("w", "width")):
+                result[field + "_" + label] = {"sm": "small", "med": "medium", "lg": "large"}[tip.get(attr, "med")]
+    return result
+
+
 def _inventory(prs: Presentation, args: dict) -> list[dict]:
     result = []
     max_slides = int(args.get("max_slides", 100))
     max_shapes = int(args.get("max_shapes_per_slide", 200))
     for index, slide in enumerate(list(prs.slides)[:max_slides], 1):
-        shapes = []
-        for shape in list(slide.shapes)[:max_shapes]:
+        theme_lines = _theme_lines(slide) if args.get("include_line_styles") else None
+        if theme_lines is not None:
+            names = {p.get("id"): p.get("name") for p in slide._element.xpath(".//p:cNvPr")}
+
+        def describe(shape):
             item = _shape_result(shape, index)
+            if theme_lines is not None:
+                item["line_style"] = _line_style(shape, theme_lines)
+                if shape._element.tag == qn("p:cxnSp"):
+                    item["connections"] = {}
+                    for key, tag in (("source", "stCxn"), ("target", "endCxn")):
+                        end = shape._element.nvCxnSpPr.cNvCxnSpPr.find(qn("a:" + tag))
+                        item["connections"][key] = None if end is None else {
+                            "shape_id": int(end.get("id")), "shape_name": names.get(end.get("id")),
+                            "native_site_index": int(end.get("idx")),
+                        }
+                if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+                    item["children"] = [describe(member) for member in list(shape.shapes)[:max_shapes]]
             if args.get("include_text", True) and getattr(shape, "has_text_frame", False):
                 item["text"] = shape.text
             item["is_picture"] = shape.shape_type == MSO_SHAPE_TYPE.PICTURE
             item["is_table"] = bool(getattr(shape, "has_table", False))
             item["is_chart"] = bool(getattr(shape, "has_chart", False))
-            shapes.append(item)
+            return item
+        shapes = [describe(shape) for shape in list(slide.shapes)[:max_shapes]]
         result.append({"slide_index": index, "shape_count": len(slide.shapes), "shapes": shapes})
     return result
 
@@ -1061,7 +1276,7 @@ def action_add_slide(args: dict) -> dict:
         slide_ids.insert(max(0, int(position) - 1), slide_id)
     index = list(prs.slides).index(slide) + 1
     if args.get("name"):
-        state.setdefault("metadata", {}).setdefault("slides", {})[str(index)] = {"name": args["name"]}
+        _slide_metadata(state, slide)["name"] = args["name"]
     _save(prs, state, path)
     return {"slide_index": index, "slide_count": len(prs.slides), "name": args.get("name")}
 
@@ -1088,6 +1303,12 @@ def action_refresh(args: dict) -> dict:
     policy = args.get("focus_policy") or _focus_policy()
     if args.get("preview_copy"):
         host, _ = _select_host(state=state)
+        if host == "wps":
+            result = wps_preview.open_preview(
+                STATE_DIR, path,
+                open_in_wps=lambda preview: _refresh_presentation(preview, focus_policy=policy, host_application=host),
+            )
+            return {**result, "preview_copy": True, "working_path": str(path)}
         preview = _managed_path("preview")
         _publish_file(path, preview, False)
         result = _refresh_presentation(preview, focus_policy=policy, host_application=host)
@@ -1105,12 +1326,7 @@ def action_add_textbox(args: dict) -> dict:
     _set_text(shape, args.get("text", ""), args)
     _set_fill(shape, args.get("fill_color"), args.get("fill_transparency"))
     _set_line(shape, args)
-    if args.get("start_arrow") is not None or args.get("end_arrow") is not None:
-        _set_arrow(
-            shape,
-            args.get("start_arrow", _get_arrow(shape, "a:headEnd")),
-            args.get("end_arrow", _get_arrow(shape, "a:tailEnd")),
-        )
+    _set_arrow(shape, args)
     _save(prs, state, path)
     return _shape_result(shape, int(args["slide_index"]))
 
@@ -1203,7 +1419,8 @@ def action_add_image(args: dict) -> dict:
     pic_locks = c_nv_pic_pr.find("a:picLocks", c_nv_pic_pr.nsmap) if c_nv_pic_pr is not None else None
     if pic_locks is not None:
         pic_locks.set("noChangeAspect", "1" if args.get("lock_aspect_ratio", False) else "0")
-    state.setdefault("metadata", {}).setdefault("rasters", {})[str(shape.shape_id)] = {
+    rasters = _slide_metadata(state, slide).setdefault("rasters", {})
+    rasters[str(shape.shape_id)] = {
         "slide_index": index,
         "shape_name": shape.name,
         "raster_reason": raster_reason,
@@ -1215,7 +1432,7 @@ def action_add_image(args: dict) -> dict:
         "crop": crop_values,
     }
     _save(prs, state, path)
-    return {**_shape_result(shape, index), "raster_declaration": state["metadata"]["rasters"][str(shape.shape_id)]}
+    return {**_shape_result(shape, index), "raster_declaration": rasters[str(shape.shape_id)]}
 
 
 def _trim_line(x1: float, y1: float, x2: float, y2: float, start: float, end: float) -> tuple[float, float, float, float]:
@@ -1228,16 +1445,10 @@ def _trim_line(x1: float, y1: float, x2: float, y2: float, start: float, end: fl
 
 
 def _connector_endpoints(shape) -> tuple[float, float, float, float]:
-    transform = shape._element.spPr.xfrm
-    flip_h = str(transform.get("flipH", "0")).lower() in {"1", "true"}
-    flip_v = str(transform.get("flipV", "0")).lower() in {"1", "true"}
-    left, top, right, bottom = shape.left.pt, shape.top.pt, shape.left.pt + shape.width.pt, shape.top.pt + shape.height.pt
-    return (
-        right if flip_h else left,
-        bottom if flip_v else top,
-        left if flip_h else right,
-        top if flip_v else bottom,
-    )
+    _, points = _connector_route(shape)
+    start = _group_space(points[0], shape._element)
+    end = _group_space(points[-1], shape._element)
+    return tuple(value / Pt(1) for value in (*start, *end))
 
 
 def action_add_line(args: dict) -> dict:
@@ -1253,8 +1464,8 @@ def action_add_line(args: dict) -> dict:
     if args.get("name"):
         shape.name = args["name"]
     _set_line(shape, args)
-    _set_arrow(shape, args.get("start_arrow", "none"), args.get("end_arrow", "none"))
-    state.setdefault("metadata", {}).setdefault("lines", {})[str(shape.shape_id)] = {
+    _set_arrow(shape, args, default_end="none")
+    _slide_metadata(state, slide).setdefault("lines", {})[str(shape.shape_id)] = {
         "slide_index": index,
         "shape_name": shape.name,
         "begin_x": x1,
@@ -1268,26 +1479,245 @@ def action_add_line(args: dict) -> dict:
     return {**_shape_result(shape, index), "begin_x": x1, "begin_y": y1, "end_x": x2, "end_y": y2}
 
 
-def _site_point(shape, site: int) -> tuple[float, float]:
-    left, top, width, height = shape.left.pt, shape.top.pt, shape.width.pt, shape.height.pt
-    points = {
-        1: (left + width / 2, top),
-        2: (left + width, top + height / 2),
-        3: (left + width / 2, top + height),
-        4: (left, top + height / 2),
-    }
-    if int(site) not in points:
-        raise ValueError("The OOXML backend supports connection sites 1..4: top, right, bottom, and left.")
-    return points[int(site)]
-
-
 def _automatic_connection_sites(source, target) -> tuple[int, int]:
-    source_center = (source.left.pt + source.width.pt / 2, source.top.pt + source.height.pt / 2)
-    target_center = (target.left.pt + target.width.pt / 2, target.top.pt + target.height.pt / 2)
+    source_center = _group_space(_frame_point(_frame(source), (.5, .5)), source._element)
+    target_center = _group_space(_frame_point(_frame(target), (.5, .5)), target._element)
     dx, dy = target_center[0] - source_center[0], target_center[1] - source_center[1]
     if abs(dx) >= abs(dy):
         return (2, 4) if dx >= 0 else (4, 2)
     return (3, 1) if dy >= 0 else (1, 3)
+
+
+def _native_site(shape, side: int) -> int:
+    """Convert the bridge's clockwise sides to a DrawingML preset's site order."""
+    custom_sites = shape._element.xpath("./p:spPr/a:custGeom/a:cxnLst/a:cxn")
+    if custom_sites:
+        angle = ("16200000", "0", "5400000", "10800000")[side - 1]
+        for index, site in enumerate(custom_sites):
+            if site.get("ang") == angle:
+                return index
+    geom = shape._element.find(qn("p:spPr") + "/" + qn("a:prstGeom"))
+    preset = geom.get("prst") if geom is not None else None
+    if preset in ("rect", "roundRect") or (preset is None and shape.shape_type in (
+            MSO_SHAPE_TYPE.TEXT_BOX, MSO_SHAPE_TYPE.PICTURE, MSO_SHAPE_TYPE.GROUP)):
+        return (0, 3, 2, 1)[side - 1]
+    if preset == "ellipse":
+        return (0, 6, 4, 2)[side - 1]
+    return side - 1
+
+
+def _frame(shape):
+    transform = shape._element.xfrm
+    return (int(shape.left), int(shape.top), int(shape.width), int(shape.height),
+            transform.rot if transform is not None else 0,
+            bool(transform is not None and transform.flipH), bool(transform is not None and transform.flipV))
+
+
+def _rotate(x, y, angle):
+    rad = math.radians(angle)
+    c, s = math.cos(rad), math.sin(rad)
+    return x * c - y * s, x * s + y * c
+
+
+def _frame_point(frame, point, inverse=False):
+    """Map between a shape's normalized coordinates and its parent coordinates in EMU."""
+    x, y, w, h, rotation, flip_x, flip_y = frame
+    center_x, center_y = x + w / 2, y + h / 2
+    if inverse:
+        dx, dy = _rotate(point[0] - center_x, point[1] - center_y, -rotation)
+        return (.5 + ((-dx if flip_x else dx) / w if w else 0),
+                .5 + ((-dy if flip_y else dy) / h if h else 0))
+    dx, dy = (point[0] - .5) * w, (point[1] - .5) * h
+    dx, dy = _rotate(-dx if flip_x else dx, -dy if flip_y else dy, rotation)
+    return center_x + dx, center_y + dy
+
+
+def _group_space(point, element, inverse=False):
+    """Convert between a shape's parent coordinate system and slide coordinates."""
+    groups = list(element.iterancestors(qn("p:grpSp")))
+    for group in reversed(groups) if inverse else groups:
+        t = group.grpSpPr.xfrm
+        if t is None or t.chOff is None or t.chExt is None:
+            continue
+        frame = (t.x, t.y, t.cx, t.cy, t.rot, t.flipH, t.flipV)
+        if inverse:
+            u, v = _frame_point(frame, point, inverse=True)
+            point = (t.chOff.x + u * t.chExt.cx, t.chOff.y + v * t.chExt.cy)
+        else:
+            u = (point[0] - t.chOff.x) / t.chExt.cx if t.chExt.cx else .5
+            v = (point[1] - t.chOff.y) / t.chExt.cy if t.chExt.cy else .5
+            point = _frame_point(frame, (u, v))
+    return point
+
+
+def _site_in_slide(shape, side):
+    sides = ((.5, 0), (1, .5), (.5, 1), (0, .5))
+    if int(side) not in range(1, 5):
+        raise ValueError("OOXML connection sites are 1=top, 2=right, 3=bottom and 4=left.")
+    return _group_space(_frame_point(_frame(shape), sides[int(side) - 1]), shape._element)
+
+
+def _connector_route(connector):
+    """Return parent-space control points for native presets and explicit polyline/Bézier paths."""
+    paths = connector._element.spPr.xpath("./a:custGeom/a:pathLst/a:path")
+    frame = _frame(connector)
+    if not paths:
+        return None, [_frame_point(frame, (0, 0)), _frame_point(frame, (1, 1))]
+    path = paths[0]
+    if len(paths) != 1 or any(c.tag not in (qn("a:moveTo"), qn("a:lnTo"), qn("a:quadBezTo"), qn("a:cubicBezTo")) for c in path):
+        raise ValueError(f"Connector {connector.name!r} has an unsupported custom route.")
+    nodes = path.findall(".//" + qn("a:pt"))
+    if len(nodes) < 2:
+        raise ValueError(f"Connector {connector.name!r} has fewer than two route points.")
+    width = int(path.get("w", frame[2])) or 1
+    height = int(path.get("h", frame[3])) or 1
+    try:
+        points = [_frame_point(frame, (int(p.get("x")) / width, int(p.get("y")) / height)) for p in nodes]
+    except ValueError as exc:
+        raise ValueError(f"Connector {connector.name!r} uses formula-based custom route coordinates.") from exc
+    return (path, nodes), points
+
+
+def _set_route_ends(connector, changes):
+    custom, points = _connector_route(connector)
+    # Keep explicit interior bend/control points fixed on the canvas.
+    for idx, point in changes.items():
+        points[idx] = point
+    transform = connector._element.spPr.xfrm
+    if custom:
+        path, nodes = custom
+        xs, ys = zip(*[(round(x), round(y)) for x, y in points])
+        left, top = min(xs), min(ys)
+        width, height = max(xs) - left, max(ys) - top
+        transform.rot = 0
+        transform.flipH = transform.flipV = False
+        transform.x, transform.y, transform.cx, transform.cy = left, top, width, height
+        path.set("w", str(max(1, width)))
+        path.set("h", str(max(1, height)))
+        for node, x, y in zip(nodes, xs, ys):
+            node.set("x", str(x - left))
+            node.set("y", str(y - top))
+    else:
+        start, end = points
+        dx, dy = _rotate(end[0] - start[0], end[1] - start[1], -transform.rot)
+        width, height = round(abs(dx)), round(abs(dy))
+        transform.x = round((start[0] + end[0] - width) / 2)
+        transform.y = round((start[1] + end[1] - height) / 2)
+        transform.cx, transform.cy = width, height
+        transform.flipH, transform.flipV = dx < 0, dy < 0
+
+
+_TERMINALS = (("source", "a:stCxn", 0), ("target", "a:endCxn", -1))
+_TERMINAL_TAG = "{urn:figweft:drawingml:v1}terminals"
+
+
+def _expected_terminals(props, add=()):
+    """Keep attachment intent in a DrawingML extension when a native reference disappears."""
+    extensions = props.find(qn("a:extLst"))
+    marker = extensions.find("./*/" + _TERMINAL_TAG) if extensions is not None else None
+    if add:
+        if marker is None:
+            if extensions is None:
+                extensions = OxmlElement("a:extLst")
+                props.append(extensions)
+            extension = OxmlElement("a:ext")
+            extension.set("uri", "{F97B139E-F1F7-44F4-B19B-F5C96ACDBD3D}")
+            extensions.append(extension)
+            marker = extension.makeelement(_TERMINAL_TAG, nsmap={"fw": "urn:figweft:drawingml:v1"})
+            extension.append(marker)
+        for side in add:
+            marker.set(side, "1")
+    return {side for side, _, _ in _TERMINALS if marker is not None and marker.get(side) == "1"}
+
+
+def _rebind_ends(slide, connector, args, metadata):
+    requested = [item for item in _TERMINALS if any(item[0] + suffix in args for suffix in ("_name", "_site", "_id"))]
+    if not requested:
+        return
+    if connector._element.tag != qn("p:cxnSp"):
+        raise ValueError("Only native connectors support endpoint rebinding.")
+    props = connector._element.nvCxnSpPr.cNvCxnSpPr
+    _, points = _connector_route(connector)
+    changes = {}
+    new_info = {}
+    for side, tag, idx in requested:
+        binding = props.find(qn(tag))
+        selector = {"shape_name": args.get(side + "_name"), "shape_id": args.get(side + "_id")}
+        if not any(value is not None for value in selector.values()):
+            if binding is None:
+                raise ValueError(f"Choose the shape for the free {side} endpoint.")
+            selector["shape_id"] = int(binding.get("id"))
+        endpoint = _shape(slide, selector, include_children=True)
+        if (selector["shape_name"] is not None and endpoint.name.casefold() != str(selector["shape_name"]).casefold()
+                or selector["shape_id"] is not None and endpoint.shape_id != int(selector["shape_id"])):
+            raise ValueError(f"The {side} name and id must identify the same shape.")
+        if endpoint.shape_id == connector.shape_id:
+            raise ValueError("A connector cannot attach to itself.")
+        position = _group_space(points[idx], connector._element)
+        site = args.get(side + "_site")
+        if site is None:
+            site = min(range(1, 5), key=lambda i: math.dist(position, _site_in_slide(endpoint, i)))
+        site = int(site)
+        changes[idx] = _group_space(_site_in_slide(endpoint, site), connector._element, inverse=True)
+        if binding is None:
+            binding = OxmlElement(tag)
+            before = props.find(qn("a:endCxn")) if side == "source" else None
+            if before is None:
+                before = props.find(qn("a:extLst"))
+            props.insert(props.index(before) if before is not None else len(props), binding)
+        binding.set("id", str(endpoint.shape_id))
+        binding.set("idx", str(_native_site(endpoint, site)))
+        new_info.update({side + "_id": endpoint.shape_id, side + "_site": site, side + "_name": endpoint.name})
+    _expected_terminals(props, [side for side, _, _ in requested])
+    _set_route_ends(connector, changes)
+    key = str(connector.shape_id)
+    metadata.get("lines", {}).pop(key, None)
+    metadata.setdefault("connectors", {}).setdefault(key, {}).update(new_info)
+
+
+def _attached_routes(slide, moved):
+    """Remember attachments in the moved object's frame, including unusual imported sites."""
+    owners = {}
+    for shape in moved:
+        owners[shape.shape_id] = shape
+        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+            owners.update((child.shape_id, shape) for child in _nested_shapes(shape.shapes))
+    saved = []
+    directly_moved = {shape.shape_id for shape in moved}
+    for connector in _nested_shapes(slide.shapes):
+        if connector._element.tag != qn("p:cxnSp") or connector.shape_id in directly_moved:
+            continue
+        connector_owner = owners.get(connector.shape_id)
+        props = connector._element.nvCxnSpPr.cNvCxnSpPr
+        relative = {}
+        points = None
+        for _, tag, idx in _TERMINALS:
+            ref = props.find(qn(tag))
+            if ref is None:
+                continue
+            owner = owners.get(int(ref.get("id")))
+            if owner is connector_owner:
+                continue
+            if points is None:
+                _, points = _connector_route(connector)
+            page_point = _group_space(points[idx], connector._element)
+            if owner is None:  # The connector moves with its group, the external attachment stays on the slide.
+                relative[idx] = (None, page_point)
+            else:
+                parent_point = _group_space(page_point, owner._element, inverse=True)
+                relative[idx] = (owner, _frame_point(_frame(owner), parent_point, inverse=True))
+        if relative:
+            saved.append((connector, relative))
+    return saved
+
+
+def _move_attached_routes(saved):
+    for connector, relative in saved:
+        changes = {}
+        for idx, (owner, anchor) in relative.items():
+            page_point = anchor if owner is None else _group_space(_frame_point(_frame(owner), anchor), owner._element)
+            changes[idx] = _group_space(page_point, connector._element, inverse=True)
+        _set_route_ends(connector, changes)
 
 
 def _bind_connector(shape, source, source_site: int, target, target_site: int) -> None:
@@ -1298,12 +1728,13 @@ def _bind_connector(shape, source, source_site: int, target, target_site: int) -
             properties.remove(existing)
     start = OxmlElement("a:stCxn")
     start.set("id", str(source.shape_id))
-    start.set("idx", str(source_site - 1))
+    start.set("idx", str(_native_site(source, source_site)))
     end = OxmlElement("a:endCxn")
     end.set("id", str(target.shape_id))
-    end.set("idx", str(target_site - 1))
+    end.set("idx", str(_native_site(target, target_site)))
     properties.append(start)
     properties.append(end)
+    _expected_terminals(properties, ("source", "target"))
 
 
 def action_add_connector(args: dict) -> dict:
@@ -1311,21 +1742,21 @@ def action_add_connector(args: dict) -> dict:
     index = int(args["slide_index"])
     slide = _slide(prs, index)
     _assert_shape_name_available(slide, args.get("name"))
-    source = _shape(slide, {"shape_name": args["source_name"]})
-    target = _shape(slide, {"shape_name": args["target_name"]})
+    source = _shape(slide, {"shape_name": args["source_name"]}, include_children=True)
+    target = _shape(slide, {"shape_name": args["target_name"]}, include_children=True)
     automatic_source_site, automatic_target_site = _automatic_connection_sites(source, target)
     source_site = int(args.get("source_site", automatic_source_site))
     target_site = int(args.get("target_site", automatic_target_site))
-    x1, y1 = _site_point(source, source_site)
-    x2, y2 = _site_point(target, target_site)
+    x1, y1 = _site_in_slide(source, source_site)
+    x2, y2 = _site_in_slide(target, target_site)
     connector_type = {"straight": MSO_CONNECTOR.STRAIGHT, "elbow": MSO_CONNECTOR.ELBOW, "curve": MSO_CONNECTOR.CURVE}[args.get("connector_type", "elbow")]
-    shape = slide.shapes.add_connector(connector_type, _pt(x1), _pt(y1), _pt(x2), _pt(y2))
+    shape = slide.shapes.add_connector(connector_type, round(x1), round(y1), round(x2), round(y2))
     if args.get("name"):
         shape.name = args["name"]
     _set_line(shape, args)
-    _set_arrow(shape, args.get("start_arrow", "none"), args.get("end_arrow", "triangle"))
+    _set_arrow(shape, args, default_end="triangle")
     _bind_connector(shape, source, source_site, target, target_site)
-    state.setdefault("metadata", {}).setdefault("connectors", {})[str(shape.shape_id)] = {
+    _slide_metadata(state, slide).setdefault("connectors", {})[str(shape.shape_id)] = {
         "slide_index": index,
         "shape_name": shape.name,
         "source_name": source.name,
@@ -1377,7 +1808,7 @@ def _set_cell_borders(cell, args: dict) -> None:
 
 def _style_cell(cell, args: dict) -> None:
     if args.get("text") is not None:
-        cell.text = str(args["text"])
+        _edit_frame_text(cell.text_frame, str(args["text"]))
     _set_fill(cell, args.get("fill_color"), args.get("fill_transparency"))
     _apply_text_frame(cell.text_frame, args)
     _set_cell_borders(cell, args)
@@ -1571,7 +2002,7 @@ def action_duplicate_shape(args: dict) -> dict:
             setattr(duplicate, prop, _pt(args[prop]))
     if args.get("rotation") is not None:
         duplicate.rotation = float(args["rotation"])
-    metadata = state.setdefault("metadata", {})
+    metadata = _slide_metadata(state, slide)
     for collection in ("rasters", "lines", "connectors"):
         collection_metadata = metadata.get(collection, {})
         for old_id, new_id in id_mapping.items():
@@ -1684,8 +2115,9 @@ def action_set_z_order(args: dict) -> dict:
 def action_align_shapes(args: dict) -> dict:
     state, path, prs = _load()
     index = int(args["slide_index"])
-    prs_slide = _slide(prs, index)
-    shapes = [_shape(prs_slide, {"shape_name": name}) for name in args["shape_names"]]
+    slide = _slide(prs, index)
+    shapes = [_shape(slide, {"shape_name": name}) for name in args["shape_names"]]
+    saved_routes = _attached_routes(slide, shapes)
     relative_slide = args.get("relative_to") == "slide"
     alignment = args["alignment"]
     if alignment == "left":
@@ -1706,6 +2138,7 @@ def action_align_shapes(args: dict) -> dict:
     elif alignment == "middle":
         value = prs.slide_height / 2 if relative_slide else sum(s.top + s.height / 2 for s in shapes) / len(shapes)
         for s in shapes: s.top = int(value - s.height / 2)
+    _move_attached_routes(saved_routes)
     _save(prs, state, path)
     return {"slide_index": index, "alignment": alignment, "shape_names": [s.name for s in shapes]}
 
@@ -1715,6 +2148,7 @@ def action_distribute_shapes(args: dict) -> dict:
     index = int(args["slide_index"])
     slide = _slide(prs, index)
     shapes = [_shape(slide, {"shape_name": name}) for name in args["shape_names"]]
+    saved_routes = _attached_routes(slide, shapes)
     direction = args["direction"]
     if direction == "horizontal":
         shapes.sort(key=lambda s: s.left)
@@ -1734,6 +2168,7 @@ def action_distribute_shapes(args: dict) -> dict:
         for shape in shapes:
             shape.top = int(cursor)
             cursor += shape.height + gap
+    _move_attached_routes(saved_routes)
     _save(prs, state, path)
     return {"slide_index": index, "direction": direction, "shape_names": [s.name for s in shapes]}
 
@@ -1741,7 +2176,10 @@ def action_distribute_shapes(args: dict) -> dict:
 def action_update_shape(args: dict) -> dict:
     state, path, prs = _load()
     index = int(args["slide_index"])
-    shape = _shape(_slide(prs, index), args)
+    slide = _slide(prs, index)
+    shape = _shape(slide, args, include_children=True)
+    moving = any(args.get(prop) is not None for prop in ("left", "top", "width", "height", "rotation"))
+    saved_routes = _attached_routes(slide, [shape]) if moving else []
     old_name = shape.name
     if args.get("new_name"):
         _assert_shape_name_available(_slide(prs, index), args["new_name"], shape.shape_id)
@@ -1757,15 +2195,10 @@ def action_update_shape(args: dict) -> dict:
         _apply_text_frame(shape.text_frame, args)
     _set_fill(shape, args.get("fill_color"), args.get("fill_transparency"))
     _set_line(shape, args)
-    if args.get("start_arrow") is not None or args.get("end_arrow") is not None:
-        if not hasattr(shape, "line"):
-            raise ValueError(f"Shape '{shape.name}' does not support arrowhead styling.")
-        _set_arrow(
-            shape,
-            args.get("start_arrow", _get_arrow(shape, "a:headEnd")),
-            args.get("end_arrow", _get_arrow(shape, "a:tailEnd")),
-        )
-    metadata = state.setdefault("metadata", {})
+    _set_arrow(shape, args)
+    metadata = _slide_metadata(state, slide)
+    _move_attached_routes(saved_routes)
+    _rebind_ends(slide, shape, args, metadata)
     for collection in ("rasters", "lines", "connectors"):
         entry = metadata.get(collection, {}).get(str(shape.shape_id))
         if entry is not None:
@@ -1799,11 +2232,23 @@ def action_delete_shape(args: dict) -> dict:
         raise ValueError("confirm=true is required")
     state, path, prs = _load()
     index = int(args["slide_index"])
-    shape = _shape(_slide(prs, index), args)
+    slide = _slide(prs, index)
+    shape = _shape(slide, args)
     deleted = {"shape_name": shape.name, "shape_id": shape.shape_id}
-    metadata = state.setdefault("metadata", {})
+    metadata = _slide_metadata(state, slide)
+    removed_ids = {node.get("id") for node in shape._element.xpath(".//p:cNvPr")}
     for collection in ("rasters", "lines", "connectors"):
-        metadata.get(collection, {}).pop(str(shape.shape_id), None)
+        for shape_id in removed_ids:
+            metadata.get(collection, {}).pop(shape_id, None)
+    for connector in _nested_shapes(slide.shapes):
+        if connector._element.tag != qn("p:cxnSp") or str(connector.shape_id) in removed_ids:
+            continue
+        props = connector._element.nvCxnSpPr.cNvCxnSpPr
+        for side, tag, _ in _TERMINALS:
+            ref = props.find(qn(tag))
+            if ref is not None and ref.get("id") in removed_ids:
+                props.remove(ref)
+                _expected_terminals(props, (side,))
     shape._element.getparent().remove(shape._element)
     _save(prs, state, path)
     return {"slide_index": index, "deleted": deleted}
@@ -1873,7 +2318,7 @@ def action_audit_figure(args: dict) -> dict:
     alignment_tolerance = float(args.get("alignment_tolerance", 0.75))
     endpoint_clearance = float(args.get("endpoint_clearance", 1.5))
     slide_area = max(1, prs.slide_width * prs.slide_height)
-    metadata = state.get("metadata", {})
+    metadata = _slide_metadata(state, slide)
     raster_meta = metadata.get("rasters", {})
     shapes_by_id = {shape.shape_id: shape for shape in slide.shapes}
     name_counts: dict[str, int] = {}
@@ -1923,7 +2368,7 @@ def action_audit_figure(args: dict) -> dict:
     obstacles = [shape for shape in slide.shapes if _is_route_obstacle(shape, slide_area)]
     straight_segments = []
     for shape_id, line_info in metadata.get("lines", {}).items():
-        if int(line_info.get("slide_index", 0)) != index or int(shape_id) not in shapes_by_id:
+        if int(shape_id) not in shapes_by_id:
             continue
         shape = shapes_by_id[int(shape_id)]
         segment = _connector_endpoints(shape)
@@ -1947,26 +2392,41 @@ def action_audit_figure(args: dict) -> dict:
                         findings.append({"severity": "hard", "category": "arrowhead_intrusion", "shape_name": shape.name, "message": f"{label} arrowhead lies inside '{obstacle.name}'."})
                     break
 
-    for shape_id, connector_info in metadata.get("connectors", {}).items():
-        if int(connector_info.get("slide_index", 0)) != index or int(shape_id) not in shapes_by_id:
+    # External files have no FigWeft session metadata. Read connection references
+    # from the actual shape tree, including descendants of groups.
+    native_shapes = {shape.shape_id: shape for shape in _nested_shapes(slide.shapes)}
+    for connector in native_shapes.values():
+        if connector._element.tag != qn("p:cxnSp"):
             continue
-        connector = shapes_by_id[int(shape_id)]
-        source = shapes_by_id.get(int(connector_info.get("source_id", 0)))
-        target = shapes_by_id.get(int(connector_info.get("target_id", 0)))
-        properties = connector._element.nvCxnSpPr.cNvCxnSpPr
-        start_binding = properties.find("a:stCxn", properties.nsmap)
-        end_binding = properties.find("a:endCxn", properties.nsmap)
-        binding_valid = (
-            source is not None and target is not None and start_binding is not None and end_binding is not None
-            and start_binding.get("id") == str(source.shape_id) and end_binding.get("id") == str(target.shape_id)
-            and start_binding.get("idx") == str(int(connector_info["source_site"]) - 1)
-            and end_binding.get("idx") == str(int(connector_info["target_site"]) - 1)
-        )
-        if not binding_valid and len(findings) < max_findings:
-            findings.append({"severity": "hard", "category": "connector_detached", "shape_name": connector.name, "message": "Connector source/target connection-site binding is missing or stale."})
-        if source is None or target is None or connector_info.get("connector_type") != "straight":
+        connector_info = metadata.get("connectors", {}).get(str(connector.shape_id), {})
+        props = connector._element.nvCxnSpPr.cNvCxnSpPr
+        source_ref, target_ref = (props.find(qn(tag)) for tag in ("a:stCxn", "a:endCxn"))
+        expected_sides = _expected_terminals(props)
+        if source_ref is None and target_ref is None and not (connector_info or expected_sides):
+            continue  # Ordinary free lines and unbound inset guides.
+        for side, ref in (("source", source_ref), ("target", target_ref)):
+            expected = connector_info.get(side + "_id")
+            endpoint = native_shapes.get(int(ref.get("id"))) if ref is not None else None
+            if ref is not None and endpoint is not None:
+                if expected is None or (endpoint.shape_id == expected and
+                        (side + "_site" not in connector_info or ref.get("idx") == str(_native_site(endpoint, connector_info[side + "_site"])))):
+                    continue
+            if len(findings) < max_findings:
+                uncertain = ref is None and expected is None and side not in expected_sides
+                findings.append({
+                    "severity": "warning" if uncertain else "hard",
+                    "category": "connector_unbound_endpoint" if uncertain else "connector_detached",
+                    "shape_name": connector.name, "endpoint": side,
+                    "message": (f"{side} endpoint is free. Check whether this is an intentional callout."
+                                if uncertain else f"{side} endpoint references a missing or unexpected shape or site."),
+                })
+        if connector_info.get("connector_type") != "straight" or source_ref is None or target_ref is None:
             continue
-        segment = (*_site_point(source, int(connector_info["source_site"])), *_site_point(target, int(connector_info["target_site"])))
+        source = native_shapes.get(int(source_ref.get("id")))
+        target = native_shapes.get(int(target_ref.get("id")))
+        if source is None or target is None:
+            continue
+        segment = _connector_endpoints(connector)
         endpoint_names = {source.name.lower(), target.name.lower()}
         straight_segments.append({"shape": connector, "segment": segment, "endpoints": endpoint_names})
         for obstacle in obstacles:
@@ -2053,6 +2513,19 @@ def _publish_file(source: Path, destination: Path, overwrite: bool) -> None:
         staged.unlink(missing_ok=True)
 
 
+def action_verify_wps_slide(args: dict) -> dict:
+    state, path = _require_path(False)
+    if state.get("host_application") == "powerpoint":
+        raise ValueError("Open the presentation with host_application=wps before verifying a WPS slide.")
+    if os.environ.get("FIGWEFT_POWERPOINT_SYNC") == "0":
+        raise ValueError("WPS verification requires application synchronization. FIGWEFT_POWERPOINT_SYNC=0 disables it.")
+    return wps_preview.verify_slide(
+        STATE_DIR, path, args["slide_index"], args["output_path"],
+        open_in_wps=lambda preview: _refresh_presentation(preview, focus_policy=_focus_policy(), host_application="wps"),
+        overwrite=bool(args.get("overwrite")),
+    )
+
+
 def action_export_slide_image(args: dict) -> dict:
     state, path = _require_path(False)
     output = Path(args["output_path"]).expanduser().resolve()
@@ -2114,6 +2587,10 @@ def action_save(args: dict) -> dict:
 def action_close_presentation(args: dict) -> dict:
     if args.get("confirm") is not True:
         raise ValueError("confirm=true is required")
+    if "preview_id" in args:
+        if args.get("save_changes") == "save" or args.get("output_path"):
+            raise ValueError("To save edits to a WPS preview, save it in WPS before closing it.")
+        return wps_preview.close_preview(STATE_DIR, args["preview_id"])
     state, path = _require_path(False)
     if args.get("save_changes") == "save" and args.get("output_path"):
         action_save({"output_path": args["output_path"], "overwrite": args.get("overwrite", False), "format": "pptx"})
@@ -2304,6 +2781,7 @@ ACTIONS = {
     "update_shape": action_update_shape,
     "delete_shape": action_delete_shape,
     "export_slide_image": action_export_slide_image,
+    "verify_wps_slide": action_verify_wps_slide,
     "save": action_save,
     "close_presentation": action_close_presentation,
     "quit_application": action_quit_application,

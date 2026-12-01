@@ -1,0 +1,4 @@
+interface:
+  display_name: "Draw in Jupyter"
+  short_description: "Plot measured data or edit a draw.io figure in a notebook"
+  default_prompt: "Use $draw-in-jupyter to create and run a Python notebook that plots my data or revises my saved draw.io figure, with an inline preview."

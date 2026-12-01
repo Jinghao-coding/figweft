@@ -6,6 +6,7 @@ import vm from "node:vm";
 import { checkFileArgs } from "../scripts/file-access.mjs";
 import { fileURLToPath } from "node:url";
 import { planReconstruction, reconstructionPlanTool } from "../scripts/adaptive-planner.mjs";
+import { markerProperties, markerStyle } from "../scripts/drawio-document.mjs";
 
 // Run the real MCP dispatch and generated renderer expressions against a small
 // deterministic mxGraph fake. This measures transport/delay overhead, not UI FPS.
@@ -39,6 +40,7 @@ function createHarness({ screenshotFailure = false, transportFailure = false } =
     endUpdate() { updateLevel -= 1; assert.ok(updateLevel >= 0); if (!updateLevel) metrics.renderCommits += 1; },
     setGeometry(cell, geometry) { cell.geometry = geometry; },
     setStyle(cell, style) { cell.style = style; },
+    setTerminal(cell, terminal, source) { cell[source ? "source" : "target"] = terminal; },
     add(container, cell) { cells.set(cell.id, cell); container.children.push(cell); cell.parent = container; return cell; },
   };
   const renderers = Object.fromEntries(["rectangle", "ellipse", "rhombus", "text", "image", "triangle"].map((name) => [name, {}]));
@@ -83,6 +85,7 @@ function createHarness({ screenshotFailure = false, transportFailure = false } =
   });
   const server = vm.createContext({
     process, Buffer, console, path, os, performance, planReconstruction, reconstructionPlanTool, checkFileArgs,
+    markerProperties, markerStyle,
     resolveDrawioExecutable: () => ({ executable: "fake-drawio", source: "test" }),
     WebSocket: { OPEN: 1 },
     setTimeout: (callback, ms) => { metrics.delays.push(ms); callback(); return 0; }, clearTimeout: () => {},
@@ -200,6 +203,35 @@ test("a transport error never retries a possibly applied batch and reports uncer
   assert.equal(response.result.structuredContent.failure.outcome_unknown, true);
   assert.deepEqual(plain(response.result.structuredContent.failure.attempted_indexes), [0, 1, 2]);
   assert.equal(harness.metrics.calls.length, 1);
+});
+
+test("reconnect an edge and move one waypoint, retaining its ID, style and opposite end", async () => {
+  const h = createHarness();
+  const points = [{x: 10, y: 20}, {x: 30, y: 40}];
+  const created = await h.handleTool("drawio_live_draw_sequence", { operations: [
+    ...shapes(3), { type: "edge", id: "link", source: "node-0", target: "node-1", label: "send", end_arrow: "open", waypoints: points },
+  ], screenshot_after: false });
+  assert.equal(created.value.operations_applied, 4);
+  const edge = h.cells.get("link");
+  const oldStyle = edge.style;
+  const runUpdate = (args) => h.handleTool("drawio_live_update_cell", { id: "link", ...args });
+  await runUpdate({ target: "node-2", waypoint: { index: 1, x: 99 } });
+  assert.equal(h.cells.get("link"), edge);
+  assert.equal(edge.value, "send");
+  assert.equal(edge.style, oldStyle);
+  assert.equal(edge.source.id, "node-0");
+  assert.equal(edge.target.id, "node-2");
+  assert.deepEqual(plain(edge.geometry.points), [points[0], { x: 99, y: 40 }]);
+  const failure = await h.handleMessage({ id: 1, method: "tools/call", params: {
+    name: "drawio_live_update_cell", arguments: { id: "link", label: "changed", source: "node-1", target: "missing" },
+  } });
+  assert.equal(failure.result.isError, true);
+  assert.equal(edge.value, "send");
+  assert.equal(edge.source.id, "node-0");
+  await runUpdate({ source: "node-1", waypoints: [] });
+  assert.equal(edge.source.id, "node-1");
+  assert.equal(edge.target.id, "node-2");
+  assert.deepEqual(plain(edge.geometry.points), []);
 });
 
 let failures = 0;

@@ -15,6 +15,8 @@ For PowerPoint/WPS, combine `powerpoint_inspect`, `powerpoint_audit_figure`, and
 
 For draw.io, combine `drawio_live_inspect`, `drawio_live_audit_figure`, and `drawio_live_screenshot`. Read enough model state to identify affected objects; do not repeatedly fetch unchanged full inventories.
 
+Inspect the shaft, arrowhead and terminal as separate properties. Compare the tip silhouette at the final reading size. For an editable relationship, check its source and target objects and move one in a test copy. A guide to a zoomed detail can have a free endpoint. A data path that must follow an image or module needs an attached endpoint.
+
 Compare the render with the source at readable resolution and final-size context. The model makes the visual assessment. Structure audits detect supported deterministic conditions; neither an audit nor a planner performs automatic computer-vision scoring of reference similarity. State when evidence is unavailable or ambiguous.
 
 ## Review priorities

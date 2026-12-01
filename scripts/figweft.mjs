@@ -10,14 +10,15 @@ import { parseArgs } from "node:util";
 
 const endpoints = {
   file: ["server.mjs", "drawio_"],
+  word: ["server.mjs", "word_"],
   live: ["live-server.mjs", "drawio_live_"],
   ppt: ["powerpoint-server.mjs", "powerpoint_"],
 };
 const usage = `figweft doctor
-figweft <file|live|ppt> list
+figweft <file|live|ppt|word> list
 figweft <group> <tool> --json '{"key":"value"}' [--output preview.png]
 figweft <group> session     (one {"tool":"…","arguments":{…}} per input line)
-figweft mcp-config | opencode-config   (print configuration for this checkout)
+figweft mcp-config | opencode-config | dsh-config   (print configuration for this checkout)
 Use --state-dir DIR to select the OOXML working session and --backend ooxml|officejs|com|auto for presentations.`;
 const here = path.dirname(fileURLToPath(import.meta.url));
 const version = JSON.parse(await fs.readFile(new URL("../package.json", import.meta.url))).version;
@@ -66,12 +67,12 @@ function connect(group, env) {
 
 async function diagnose() {
   const checks = [];
-  for (const group of Object.keys(endpoints)) {
+  const probes = { file: "drawio_status", live: "drawio_live_get_capabilities", ppt: "powerpoint_officejs_status" };
+  for (const [group, name] of Object.entries(probes)) {
     const client = connect(group, process.env);
     try {
       const server = await client.initialize();
       const { tools } = await client.request("tools/list", {}, 15000);
-      const name = { file: "drawio_status", live: "drawio_live_get_capabilities", ppt: "powerpoint_officejs_status" }[group];
       const reply = await client.request("tools/call", { name, arguments: {} }, 20000);
       if (reply.isError) throw new Error(reply.content?.[0]?.text || "Tool call failed.");
       const status = reply.structuredContent ?? {};
@@ -107,17 +108,25 @@ async function main() {
   const print = (value) => console.log(JSON.stringify(value));
   if (values.version) return console.log(version);
   if (values.help || !group || group === "help") return console.log(usage);
-  if (group === "mcp-config") {
+  if (["mcp-config", "opencode-config", "dsh-config"].includes(group)) {
     const { mcpServers } = JSON.parse(await fs.readFile(new URL("../.codex-plugin/servers.json", import.meta.url)));
-    const servers = Object.fromEntries(Object.entries(mcpServers).map(([name, server]) => [
+    const entries = Object.entries(mcpServers).map(([name, server]) => [
       name, { command: process.execPath, args: [path.resolve(here, "..", server.args[0])] },
-    ]));
-    return console.log(JSON.stringify({ mcpServers: servers }, null, 2));
-  }
-  if (group === "opencode-config") {
-    const mcp = Object.fromEntries(Object.entries(endpoints).map(([name, [file]]) =>
-      [name === "live" ? "figweft-drawio" : "figweft-" + name, { type: "local", command: [process.execPath, path.join(here, file)] }]));
-    return console.log(JSON.stringify({ $schema: "https://opencode.ai/config.json", mcp: { servers: mcp }, skills: [path.resolve(here, "..", "skills")] }, null, 2));
+    ]);
+    if (group === "dsh-config") {
+      // Quoted JSON strings and arrays are valid YAML, including Windows paths.
+      const rows = entries.flatMap(([name, { command, args }]) => [
+        "    - id: " + name, "      name: '@deepseek-ai/dsh-mcp-client'", "      config:",
+        "        serverName: " + name, "        transport: stdio", "        command: " + JSON.stringify(command),
+        "        args: " + JSON.stringify(args),
+      ]);
+      return console.log(["- insert:", ...rows].join("\n"));
+    }
+    if (group === "opencode-config") {
+      const servers = Object.fromEntries(entries.map(([name, { command, args }]) => [name, { type: "local", command: [command, ...args] }]));
+      return console.log(JSON.stringify({ $schema: "https://opencode.ai/config.json", mcp: { servers }, skills: [path.resolve(here, "..", "skills")] }, null, 2));
+    }
+    return console.log(JSON.stringify({ mcpServers: Object.fromEntries(entries) }, null, 2));
   }
   if (group === "doctor") {
     const result = await diagnose();
@@ -135,7 +144,10 @@ async function main() {
   const client = connect(group, env);
   try {
     await client.initialize();
-    if (command === "list") return print(await client.request("tools/list", {}));
+    if (command === "list") {
+      const list = await client.request("tools/list", {});
+      return print({ ...list, tools: list.tools.filter(tool => tool.name.startsWith(endpoints[group][1])) });
+    }
     if (command === "session") {
       const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
       for await (const line of input) {

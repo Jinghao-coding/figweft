@@ -1,7 +1,7 @@
 {
   "name": "figweft",
-  "version": "2.0.0",
-  "description": "Design or recreate editable scientific figures in draw.io, PowerPoint, or WPS with bounded batch drawing, adaptive module routing, and model feedback at quality checkpoints.",
+  "version": "2.0.1",
+  "description": "Let your agent draw an original scientific diagram, edit a figure in draw.io, WPS or PowerPoint, or plot research data with Python and Jupyter.",
   "author": {
     "name": "Jinghao-coding",
     "url": "https://github.com/Jinghao-coding"
@@ -16,13 +16,17 @@
     "wps",
     "pptx",
     "editable-figure",
-    "mcp"
+    "mcp",
+    "word",
+    "docx",
+    "jupyter",
+    "data-visualization"
   ],
   "skills": "./skills/",
   "interface": {
     "displayName": "FigWeft",
-    "shortDescription": "Build editable figures in draw.io, PowerPoint, or WPS.",
-    "longDescription": "Uses one backend-neutral four-role workflow with equivalent draw.io and presentation mappings. Windows PowerPoint uses COM. Mac PowerPoint uses an Office.js task pane and context.sync when connected, with native OOXML as a safe fallback. WPS uses an editable OOXML working copy with truthful open-state reporting and checkpointed application refresh. Presentation drawing preserves the user's foreground application by default. The Designer specifies layout and routing, the Drawer builds editable objects panel by panel, the Reviewer checks renderer fidelity and editability, and the Corrector returns object-level repairs.",
+    "shortDescription": "Draw scientific figures",
+    "longDescription": "Let your agent draw an original scientific diagram, edit a figure in draw.io, WPS or PowerPoint, or plot research data with Python and Jupyter. Use editable SVG for a new diagram, native objects for architecture figures, and Matplotlib for measured data. The Word skill records review decisions in a DOCX worksheet.",
     "developerName": "Jinghao-coding",
     "category": "Productivity",
     "capabilities": [
@@ -32,11 +36,14 @@
     "websiteURL": "https://github.com/Jinghao-coding/figweft",
     "privacyPolicyURL": "https://github.com/Jinghao-coding/figweft/blob/main/PRIVACY.md",
     "defaultPrompt": [
-      "在 PowerPoint 或 WPS 中批量复刻参考图，零人工等待，保持原生可编辑，在逻辑检查点核对结构和渲染后定点修正。",
-      "在 draw.io 中批量复刻参考图，保持文字、图形、表格、图表和连线可编辑，仅对复杂模块动态判断绘制或局部裁剪。",
-      "根据研究内容选择 draw.io 或 PowerPoint，设计一张布局整齐、箭头清晰的可编辑科学插图。"
+      "画一套把 prefill 和 decode 放在不同 GPU 上的推理系统。沿同一个请求画出完整路径，让人看懂两组 GPU 之间传了什么，以及解码时怎样复用 KV 缓存。保存为可编辑 SVG。",
+      "在 WPS 或 draw.io 重绘这张架构图，让模块、标签和连接符可以单独修改。",
+      "读取我的实验数据，在 Jupyter 用 Python 画图并标明单位，保存 PNG 和 SVG。"
     ],
-    "brandColor": "#F08705"
+    "brandColor": "#FFB081",
+    "logo": "./assets/figweft-icon.png",
+    "composerIcon": "./assets/figweft-icon.png",
+    "supportURL": "https://github.com/Jinghao-coding/figweft/issues"
   },
   "mcpServers": "./.codex-plugin/servers.json"
 }

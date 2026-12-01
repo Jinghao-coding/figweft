@@ -10,3 +10,6 @@ __pycache__/
 *.drawio
 *.drawio.png
 *.drawio.svg
+!examples/paper-figures/*.drawio
+!examples/paper-figures/paper-figures-editable.pptx
+!examples/readme/smallep-arrowheads.pptx

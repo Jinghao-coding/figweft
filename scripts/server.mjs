@@ -5,14 +5,18 @@ import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { exportSource, sourceExportTool } from "./source-export.mjs";
+import { exportSource, sourceExportTool, runPythonJson } from "./source-export.mjs";
+import { pythonWith } from "./python-runtime.mjs";
+import { wordDocument, wordTools } from "./word-tools.mjs";
+import { fileURLToPath } from "node:url";
 import { checkFileArgs, atomicWrite, readImage } from "./file-access.mjs";
 import os from "node:os";
 import { drawioInstallHint, resolveDrawioExecutable } from "./drawio-path.mjs";
+import { drawioImageValue, markerProperties, markerStyle } from "./drawio-document.mjs";
 
 const execFileAsync = promisify(execFile);
 const SERVER_NAME = "figweft-file";
-const SERVER_VERSION = "2.0.0";
+const SERVER_VERSION = "2.0.1";
 const DRAWIO = resolveDrawioExecutable();
 const MAX_XML_BYTES = 12 * 1024 * 1024;
 const SUPPORTED_PROTOCOLS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
@@ -29,6 +33,14 @@ const pointSchema = {
 };
 
 const tools = [
+  ...wordTools,
+  {
+    name: "drawio_measure_reference_stroke",
+    description: "Estimate printed stroke width and color in a local raster reference for draw.io or slides. Choose two pixel positions along one isolated shaft, away from arrowheads and junctions. Requires Python with Pillow.",
+    inputSchema: { type: "object", required: ["input_path", "start", "end"], additionalProperties: false,
+      properties: { input_path: { type: "string" }, start: pointSchema, end: pointSchema,
+        radius: { type: "integer", minimum: 3, maximum: 64, default: 8, description: "Half-width of the perpendicular scan in image pixels. Include clear background on both sides." } } },
+  },
   sourceExportTool("drawio_export_python", ".drawio"),
   {
     name: "drawio_status",
@@ -138,6 +150,7 @@ const tools = [
               animated: { type: "boolean" },
               start_arrow: { type: "string" },
               end_arrow: { type: "string" },
+              ...markerProperties,
               exit_x: { type: "number", minimum: 0, maximum: 1 },
               exit_y: { type: "number", minimum: 0, maximum: 1 },
               entry_x: { type: "number", minimum: 0, maximum: 1 },
@@ -233,6 +246,7 @@ const tools = [
             required: ["id"],
             properties: {
               id: { type: "string" },
+              page_id: { type: "string", description: "Target page ID from drawio_inspect. Required when a cell ID occurs on multiple pages." },
               label: { type: "string" },
               style: { type: "string", description: "Replace the complete style string." },
               style_updates: {
@@ -423,11 +437,11 @@ async function assertWritable(target, overwrite) {
   await fs.mkdir(path.dirname(target), { recursive: true });
 }
 
+const XML_ATTRIBUTES = /\s+([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
+
 function parseAttributes(tag) {
   const attrs = {};
-  const re = /([A-Za-z_][\w:.-]*)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
-  let match;
-  while ((match = re.exec(tag))) attrs[match[1]] = match[2] ?? match[3] ?? "";
+  for (const match of tag.matchAll(XML_ATTRIBUTES)) attrs[match[1]] = match[2] ?? match[3];
   return attrs;
 }
 
@@ -442,17 +456,12 @@ function decodeXml(value = "") {
     .replaceAll("&amp;", "&");
 }
 
-function regexEscape(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
 function setTagAttribute(tag, key, value) {
-  const attrRe = new RegExp(`\\s${regexEscape(key)}\\s*=\\s*(?:"[^"]*"|'[^']*')`);
-  if (value === undefined) return tag;
-  if (value === null) return tag.replace(attrRe, "");
-  const encoded = xmlEscape(value);
-  if (attrRe.test(tag)) return tag.replace(attrRe, ` ${key}="${encoded}"`);
-  return tag.replace(/\s*(\/?>)$/, ` ${key}="${encoded}" $1`);
+  const replacement = ` ${key}="${xmlEscape(value)}"`;
+  for (const attr of tag.matchAll(XML_ATTRIBUTES)) {
+    if (attr[1] === key) return tag.slice(0, attr.index) + replacement + tag.slice(attr.index + attr[0].length);
+  }
+  return tag.replace(/\s*(\/?>)$/, (_, end) => replacement + end);
 }
 
 function removeStyle(style, key) {
@@ -460,44 +469,44 @@ function removeStyle(style, key) {
   return entries.filter((entry) => entry.split("=", 1)[0] !== key).join(";") + (entries.length ? ";" : "");
 }
 
-function patchCellBlock(block, patch) {
-  const startEnd = block.indexOf(">");
-  if (startEnd < 0) throw new Error(`Malformed mxCell '${patch.id}'.`);
-  let startTag = block.slice(0, startEnd + 1);
-  let remainder = block.slice(startEnd + 1);
-  const attrs = parseAttributes(startTag);
-  if (patch.label !== undefined) startTag = setTagAttribute(startTag, "value", patch.label);
-  let style = patch.style !== undefined ? patch.style : decodeXml(attrs.style || "");
-  if (patch.style_updates) {
-    for (const [key, value] of Object.entries(patch.style_updates)) {
-      style = value === null ? removeStyle(style, key) : setStyle(style, key, typeof value === "boolean" ? (value ? 1 : 0) : value);
+function patchDiagramXml(xml, patches) {
+  const pages = inspectXml(xml)._pages;
+  const changes = new Map();
+  const textOf = (tag) => changes.get(tag) ?? xml.slice(tag.start, tag.end);
+  function updateAttribute(tag, key, value) {
+    changes.set(tag, setTagAttribute(textOf(tag), key, value));
+  }
+  for (const patch of patches) {
+    const candidates = patch.page_id === undefined ? pages : pages.filter((page) => page.id === patch.page_id);
+    const matches = candidates.flatMap((page) => page.cells.filter((cell) => cell.id === patch.id));
+    if (!matches.length) throw new Error(`Cell id '${patch.id}' was not found${patch.page_id ? " on page " + patch.page_id : ""}.`);
+    if (matches.length > 1) throw new Error(`Cell id '${patch.id}' appears more than once; specify page_id.`);
+    const [cell] = matches;
+    if (patch.label !== undefined) {
+      updateAttribute(cell.wrapperTag ?? cell.tag, cell.wrapperTag ? "label" : "value", patch.label);
+    }
+    if (patch.style !== undefined || patch.style_updates) {
+      let style = patch.style ?? decodeXml(parseAttributes(textOf(cell.tag)).style || "");
+      for (const [key, value] of Object.entries(patch.style_updates ?? {})) {
+        style = value === null ? removeStyle(style, key) : setStyle(style, key, typeof value === "boolean" ? Number(value) : value);
+      }
+      updateAttribute(cell.tag, "style", ensureStyle(style));
+    }
+    for (const key of ["x", "y", "width", "height"]) {
+      if (patch[key] === undefined) continue;
+      if (!cell.geometryTag) throw new Error(`Cell '${patch.id}' has no mxGeometry to update.`);
+      updateAttribute(cell.geometryTag, key, patch[key]);
     }
   }
-  if (patch.style !== undefined || patch.style_updates) startTag = setTagAttribute(startTag, "style", ensureStyle(style));
-  let updated = startTag + remainder;
-  const geometryUpdates = ["x", "y", "width", "height"].filter((key) => patch[key] !== undefined);
-  if (geometryUpdates.length) {
-    const geometryRe = /<mxGeometry\b[^>]*>/;
-    const geometryMatch = updated.match(geometryRe);
-    if (!geometryMatch) throw new Error(`Cell '${patch.id}' has no mxGeometry to update.`);
-    let geometryTag = geometryMatch[0];
-    for (const key of geometryUpdates) geometryTag = setTagAttribute(geometryTag, key, patch[key]);
-    updated = updated.replace(geometryRe, geometryTag);
+  // Copy unedited bytes verbatim, including wrappers' custom metadata and other pages.
+  let cursor = 0;
+  const pieces = [];
+  for (const [tag, text] of [...changes].sort(([a], [b]) => a.start - b.start)) {
+    pieces.push(xml.slice(cursor, tag.start), text);
+    cursor = tag.end;
   }
-  return updated;
-}
-
-function patchDiagramXml(xml, patches) {
-  let updated = xml;
-  for (const patch of patches) {
-    const id = regexEscape(patch.id);
-    const cellRe = new RegExp(`<mxCell\\b(?=[^>]*\\bid\\s*=\\s*(?:"${id}"|'${id}'))[^>]*(?:\\/\\s*>|>[\\s\\S]*?<\\/mxCell>)`, "g");
-    const matches = [...updated.matchAll(cellRe)];
-    if (matches.length === 0) throw new Error(`Cell id '${patch.id}' was not found.`);
-    if (matches.length > 1) throw new Error(`Cell id '${patch.id}' appears more than once; use full XML editing for multi-page duplicate ids.`);
-    updated = updated.replace(cellRe, (block) => patchCellBlock(block, patch));
-  }
-  return updated;
+  pieces.push(xml.slice(cursor));
+  return pieces.join("");
 }
 
 function inspectXml(xml) {
@@ -510,13 +519,14 @@ function inspectXml(xml) {
     if (comment[1].includes("--")) errors.push("XML comments may not contain '--'.");
   }
 
-  const tokens = xml.match(/<[^>]+>/g) || [];
+  const tokens = xml.matchAll(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>|<(?:[^>"']|"[^"]*"|'[^']*')+>/g);
   const stack = [];
   const pages = [];
   let currentPage = null;
   let currentCell = null;
 
-  for (const token of tokens) {
+  for (const match of tokens) {
+    const token = match[0];
     if (/^<\?|^<!/.test(token)) continue;
     const closing = token.match(/^<\/\s*([\w:.-]+)/);
     if (closing) {
@@ -531,22 +541,25 @@ function inspectXml(xml) {
     const name = opening[1];
     const selfClosing = /\/\s*>$/.test(token);
     const attrs = parseAttributes(token);
-    const entry = { name, attrs };
+    const entry = { name, attrs, start: match.index, end: match.index + token.length };
 
     if (name === "diagram") {
-      currentPage = { id: attrs.id || "", name: decodeXml(attrs.name || ""), cells: [], order: [] };
+      currentPage = { id: decodeXml(attrs.id || ""), name: decodeXml(attrs.name || ""), cells: [], order: [] };
       pages.push(currentPage);
       if (!currentPage.id) errors.push("Every <diagram> needs a non-empty id attribute.");
     } else if (name === "mxCell" && currentPage) {
-      const wrapperAttrs = stack.toReversed().find((x) => x.name === "object")?.attrs || {};
-      const metadata = { ...wrapperAttrs, ...attrs };
+      const parent = stack.at(-1);
+      const wrapper = ["object", "UserObject"].includes(parent?.name) ? parent : null;
+      const metadata = { ...wrapper?.attrs, ...attrs };
       const cell = {
-        id: attrs.id,
-        value: decodeXml(attrs.value || ""),
+        id: decodeXml(wrapper?.attrs.id ?? attrs.id),
+        value: decodeXml(wrapper?.attrs.label ?? attrs.value),
+        tag: { start: entry.start, end: entry.end },
+        wrapperTag: wrapper ? { start: wrapper.start, end: wrapper.end } : null,
         style: attrs.style || "",
-        parent: attrs.parent,
-        source: attrs.source,
-        target: attrs.target,
+        parent: attrs.parent === undefined ? undefined : decodeXml(attrs.parent),
+        source: attrs.source === undefined ? undefined : decodeXml(attrs.source),
+        target: attrs.target === undefined ? undefined : decodeXml(attrs.target),
         vertex: attrs.vertex === "1",
         edge: attrs.edge === "1",
         geometry: null,
@@ -571,6 +584,7 @@ function inspectXml(xml) {
       currentCell = cell;
       entry.cell = cell;
     } else if (name === "mxGeometry" && currentCell) {
+      currentCell.geometryTag = { start: entry.start, end: entry.end };
       currentCell.geometry = {
         x: attrs.x === undefined ? undefined : Number(attrs.x),
         y: attrs.y === undefined ? undefined : Number(attrs.y),
@@ -630,9 +644,9 @@ function inspectXml(xml) {
       }
       if (cell.edge) {
         if (!cell.geometry) errors.push(`Edge '${cell.id}' is missing mxGeometry.`);
-        const connected = cell.source && cell.target && ids.has(cell.source) && ids.has(cell.target);
-        const floating = cell.hasSourcePoint && cell.hasTargetPoint;
-        if (!connected && !floating) errors.push(`Edge '${cell.id}' needs valid source/target ids or sourcePoint/targetPoint.`);
+        const validStart = cell.source ? ids.has(cell.source) : cell.hasSourcePoint;
+        const validEnd = cell.target ? ids.has(cell.target) : cell.hasTargetPoint;
+        if (!validStart || !validEnd) errors.push(`Edge '${cell.id}' needs valid source/target ids or sourcePoint/targetPoint.`);
       }
     }
     if (!page.cells.some((c) => c.vertex && /fontSize=(?:1[6-9]|[2-9]\d)/.test(c.style))) warnings.push(`Page '${page.name || page.id}' has no obvious title text cell.`);
@@ -681,7 +695,7 @@ async function auditedImageDataUri(vertex) {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${wrapperWidth}" height="${wrapperHeight}" viewBox="0 0 ${wrapperWidth} ${wrapperHeight}"><image href="${dataUri}" x="${imageX}" y="${imageY}" width="${imageWidth}" height="${imageHeight}" preserveAspectRatio="none"/></svg>`;
     dataUri = `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
   }
-  return { dataUri, audit, sourceName: path.basename(path.resolve(vertex.image_path)) };
+  return { dataUri: drawioImageValue(dataUri), audit, sourceName: path.basename(path.resolve(vertex.image_path)) };
 }
 
 function readImageSize(data, ext) {
@@ -773,6 +787,7 @@ function edgeXml(e) {
   if (e.animated !== undefined) style = setStyle(style, "flowAnimation", e.animated ? 1 : 0);
   style = setStyle(style, "startArrow", e.start_arrow);
   style = setStyle(style, "endArrow", e.end_arrow);
+  for (const [key, value] of Object.entries(markerStyle(e))) style = setStyle(style, key, value);
   style = setStyle(style, "exitX", e.exit_x);
   style = setStyle(style, "exitY", e.exit_y);
   style = setStyle(style, "entryX", e.entry_x);
@@ -822,7 +837,8 @@ async function writeValidatedXml(outputPath, xml, overwrite) {
 async function createTraceDocument(args) {
   const reference = path.resolve(args.reference_path);
   const target = normalizeOutputPath(args.output_path);
-  const { dataUri, data, ext } = await imageDataUri(reference);
+  const { dataUri: referenceUri, data, ext } = await imageDataUri(reference);
+  const dataUri = drawioImageValue(referenceUri);
   const original = readImageSize(data, ext);
   const maxDimension = args.max_dimension || 1600;
   const scale = Math.min(1, maxDimension / Math.max(original.width, original.height));
@@ -908,6 +924,12 @@ async function exportDiagram(args) {
 }
 
 async function handleTool(name, args = {}) {
+  if (name === "word_inspect" || name === "word_edit") return wordDocument(name.slice(5), args);
+  if (name === "drawio_measure_reference_stroke") {
+    const script = fileURLToPath(new URL("./measure_stroke.py", import.meta.url));
+    const python = await pythonWith("PIL", "Raster stroke measurement requires Python with Pillow.");
+    return runPythonJson(script, [JSON.stringify(args)], python);
+  }
   if (name === "drawio_export_python") return exportSource(args, ".drawio");
   switch (name) {
     case "drawio_status":
@@ -1008,7 +1030,7 @@ async function handleMessage(message) {
       protocolVersion,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-      instructions: "This is the post-live draw.io file-utilities server, not the live drawing backend. For FigWeft work, first use drawio_live_get_capabilities and construct every region visibly with drawio_live_* tools, including local screenshot/correction gates. Use these file utilities only after live cells exist to validate, inspect, export, or repair a saved snapshot, unless the user explicitly requested a non-live file-only workflow. drawio_create_diagram and drawio_write_xml require a declared workflow_context. Never rasterize reconstructable text, shapes, arrows, tables, charts, axes, or legends; every deliverable image cell must be one atomic irreducible raster unit with a specific reason, tight-source/crop audit, contains_reconstructable_content=false, and a decomposition note. Inline HTML/SVG images are rejected because their source and crop cannot be audited. A trace reference overlay is analysis-only and must not remain in the final deliverable.",
+      instructions: "This service edits native Word and WPS Writer DOCX files with word_inspect and word_edit. For draw.io work, first use drawio_live_get_capabilities and construct every region visibly with drawio_live_* tools, including local screenshot/correction gates. Use the draw.io file utilities after live cells exist to validate, inspect, export, or repair a saved snapshot, unless the user explicitly requested a non-live file-only workflow. drawio_create_diagram and drawio_write_xml require a declared workflow_context. Never rasterize reconstructable text, shapes, arrows, tables, charts, axes, or legends; every deliverable image cell must be one atomic irreducible raster unit with a specific reason, tight-source/crop audit, contains_reconstructable_content=false, and a decomposition note. Inline HTML/SVG images are rejected because their source and crop cannot be audited. A trace reference overlay is analysis-only and must not remain in the final deliverable.",
     });
   }
   if (method === "ping") return rpcResult(id, {});

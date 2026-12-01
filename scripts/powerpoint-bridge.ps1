@@ -482,6 +482,21 @@ function New-ShapeSummary {
                 start_clearance = Get-ShapeTag $Shape "ScientificIllustratorStartClearance"
                 end_clearance = Get-ShapeTag $Shape "ScientificIllustratorEndClearance"
             }
+            if ($Shape.Connector -eq -1) {
+                $summary.line.source_name = $null
+                $summary.line.target_name = $null
+                $summary.connections = [ordered]@{source = $null; target = $null}
+                if ($Shape.ConnectorFormat.BeginConnected -eq -1) {
+                    $node = $Shape.ConnectorFormat.BeginConnectedShape
+                    $summary.line.source_name = [string]$node.Name
+                    $summary.connections.source = [ordered]@{shape_id=[int]$node.Id; shape_name=[string]$node.Name; native_site=[int]$Shape.ConnectorFormat.BeginConnectionSite}
+                }
+                if ($Shape.ConnectorFormat.EndConnected -eq -1) {
+                    $node = $Shape.ConnectorFormat.EndConnectedShape
+                    $summary.line.target_name = [string]$node.Name
+                    $summary.connections.target = [ordered]@{shape_id=[int]$node.Id; shape_name=[string]$node.Name; native_site=[int]$Shape.ConnectorFormat.EndConnectionSite}
+                }
+            }
         }
     }
     catch {}
@@ -535,7 +550,7 @@ function Set-ShapeAppearance {
     if (Test-Property $Arguments "line_dash") {
         $dashMap = @{
             solid = 1; square_dot = 2; round_dot = 3; dash = 4; dash_dot = 5
-            long_dash = 6; long_dash_dot = 7; long_dash_dot_dot = 8
+            long_dash = 7; long_dash_dot = 8; long_dash_dot_dot = 9
         }
         $Shape.Line.Visible = -1
         $Shape.Line.DashStyle = $dashMap[[string](Get-Argument $Arguments "line_dash")]
@@ -545,6 +560,17 @@ function Set-ShapeAppearance {
     }
     if (Test-Property $Arguments "end_arrow") {
         $Shape.Line.EndArrowheadStyle = Get-ArrowStyle ([string](Get-Argument $Arguments "end_arrow"))
+    }
+    $sizes = @{ small = 1; medium = 2; large = 3 }
+    foreach ($tip in @("start", "end")) {
+        $prefix = if ($tip -eq "start") { "Begin" } else { "End" }
+        foreach ($dimension in @("width", "length")) {
+            $key = "${tip}_arrow_${dimension}"
+            if (Test-Property $Arguments $key) {
+                $property = $prefix + "Arrowhead" + $dimension
+                $Shape.Line.$property = $sizes[[string](Get-Argument $Arguments $key)]
+            }
+        }
     }
 }
 
@@ -758,6 +784,36 @@ function Invoke-Inspect {
         for ($shapeIndex = 1; $shapeIndex -le $shapeLimit; $shapeIndex += 1) {
             $shape = $slide.Shapes.Item($shapeIndex)
             $shapeSummary = New-ShapeSummary $shape
+            if ((Get-Argument $Arguments "include_line_styles" $false) -and [int]$shape.Type -in @(1,9,17)) {
+                $line = $shape.Line
+                $rgb = [int]$line.ForeColor.RGB
+                $dashNames = @("solid","square_dot","round_dot","dash","dash_dot","dash_dot_dot","long_dash","long_dash_dot","long_dash_dot_dot")
+                $arrowNames = @("none","triangle","open","stealth","diamond","oval")
+                $dash = [int]$line.DashStyle
+                $start = [int]$line.BeginArrowheadStyle
+                $end = [int]$line.EndArrowheadStyle
+                $shapeSummary.line_style = [ordered]@{
+                    line_width = [double]$line.Weight
+                    unit = "pt"
+                    line_color = ("#{0:X2}{1:X2}{2:X2}" -f ($rgb -band 255),(($rgb -shr 8) -band 255),(($rgb -shr 16) -band 255))
+                    line_dash = if ($dash -ge 1 -and $dash -le $dashNames.Count) { $dashNames[$dash - 1] }
+                    start_arrow = if ($start -ge 1 -and $start -le $arrowNames.Count) { $arrowNames[$start - 1] }
+                    end_arrow = if ($end -ge 1 -and $end -le $arrowNames.Count) { $arrowNames[$end - 1] }
+                    visible = [int]$line.Visible -eq -1
+                }
+                $tipSizes = @("small", "medium", "large")
+                foreach ($side in @("start", "end")) {
+                    $prefix = if ($side -eq "start") { "Begin" } else { "End" }
+                    if ($shapeSummary.line_style["${side}_arrow"] -eq "none") { continue }
+                    foreach ($dimension in @("width", "length")) {
+                        $property = $prefix + "Arrowhead" + $dimension
+                        $size = [int]$line.$property
+                        if ($size -ge 1 -and $size -le 3) {
+                            $shapeSummary.line_style["${side}_arrow_${dimension}"] = $tipSizes[$size-1]
+                        }
+                    }
+                }
+            }
             if (-not $includeText) { $shapeSummary.Remove("text") }
             $shapeItems += [pscustomobject]$shapeSummary
         }
@@ -1251,7 +1307,7 @@ function Invoke-AddImage {
 
 function Get-ArrowStyle {
     param([string]$Name)
-    $map = @{ none = 1; open = 2; triangle = 3; stealth = 4; diamond = 5; oval = 6 }
+    $map = @{ none = 1; open = 3; triangle = 2; stealth = 4; diamond = 5; oval = 6 }
     return $map[$Name]
 }
 
@@ -1287,9 +1343,9 @@ function Invoke-AddLine {
         [single]$actualEndY
     )
     if (-not [string]::IsNullOrWhiteSpace([string]$name)) { $shape.Name = [string]$name }
-    Set-ShapeAppearance $shape $Arguments
     $shape.Line.BeginArrowheadStyle = Get-ArrowStyle ([string](Get-Argument $Arguments "start_arrow" "none"))
     $shape.Line.EndArrowheadStyle = Get-ArrowStyle ([string](Get-Argument $Arguments "end_arrow" "none"))
+    Set-ShapeAppearance $shape $Arguments
     try {
         $shape.Tags.Add("ScientificIllustratorBeginX", [string]$actualBeginX)
         $shape.Tags.Add("ScientificIllustratorBeginY", [string]$actualBeginY)
@@ -1317,24 +1373,24 @@ function Invoke-AddConnector {
     $target = Find-Shape $slide $targetArgs
     $sourceSite = [int](Get-Argument $Arguments "source_site" 1)
     $targetSite = [int](Get-Argument $Arguments "target_site" 1)
-    if ($sourceSite -gt $source.ConnectionSiteCount) { throw "source_site $sourceSite exceeds '$($source.Name)' connection-site count $($source.ConnectionSiteCount)." }
-    if ($targetSite -gt $target.ConnectionSiteCount) { throw "target_site $targetSite exceeds '$($target.Name)' connection-site count $($target.ConnectionSiteCount)." }
+    if ($sourceSite -lt 1 -or $sourceSite -gt $source.ConnectionSiteCount) { throw "source_site $sourceSite is invalid for '$($source.Name)'." }
+    if ($targetSite -lt 1 -or $targetSite -gt $target.ConnectionSiteCount) { throw "target_site $targetSite is invalid for '$($target.Name)'." }
     $connectorTypeMap = @{ straight = 1; elbow = 2; curve = 3 }
     $connectorType = [string](Get-Argument $Arguments "connector_type" "elbow")
     $shape = $slide.Shapes.AddConnector($connectorTypeMap[$connectorType], 0, 0, 100, 100)
     if (-not [string]::IsNullOrWhiteSpace([string]$name)) { $shape.Name = [string]$name }
     $shape.ConnectorFormat.BeginConnect($source, $sourceSite)
     $shape.ConnectorFormat.EndConnect($target, $targetSite)
-    $shape.RerouteConnections()
+    if (-not (Test-Property $Arguments "source_site") -and -not (Test-Property $Arguments "target_site")) { $shape.RerouteConnections() }
     $shape.ZOrder(1)
-    Set-ShapeAppearance $shape $Arguments
     $shape.Line.BeginArrowheadStyle = Get-ArrowStyle ([string](Get-Argument $Arguments "start_arrow" "none"))
     $shape.Line.EndArrowheadStyle = Get-ArrowStyle ([string](Get-Argument $Arguments "end_arrow" "triangle"))
+    Set-ShapeAppearance $shape $Arguments
     try {
         $shape.Tags.Add("ScientificIllustratorSourceName", [string]$source.Name)
         $shape.Tags.Add("ScientificIllustratorTargetName", [string]$target.Name)
-        $shape.Tags.Add("ScientificIllustratorSourceSite", [string]$sourceSite)
-        $shape.Tags.Add("ScientificIllustratorTargetSite", [string]$targetSite)
+        $shape.Tags.Add("ScientificIllustratorSourceSite", [string]$shape.ConnectorFormat.BeginConnectionSite)
+        $shape.Tags.Add("ScientificIllustratorTargetSite", [string]$shape.ConnectorFormat.EndConnectionSite)
     }
     catch {}
     Show-Slide $application $slideIndex
@@ -1729,11 +1785,67 @@ function Invoke-UpdateShape {
     $slideIndex = [int](Get-Argument $Arguments "slide_index")
     $slide = Get-Slide $presentation $slideIndex
     $shape = Find-Shape $slide $Arguments
+    $endpointChanges = @()
+    foreach ($side in @("source", "target")) {
+        $nameKey = "${side}_name"
+        $siteKey = "${side}_site"
+        if (-not (Test-Property $Arguments $nameKey) -and -not (Test-Property $Arguments $siteKey)) { continue }
+        if ($shape.Connector -ne -1) { throw "Endpoint edits require a native connector." }
+        $format = $shape.ConnectorFormat
+        $isBegin = $side -eq "source"
+        $oldNode = $null
+        $oldSite = 1
+        if ($isBegin -and $format.BeginConnected -eq -1) {
+            $oldNode = $format.BeginConnectedShape
+            $oldSite = [int]$format.BeginConnectionSite
+        }
+        if (-not $isBegin -and $format.EndConnected -eq -1) {
+            $oldNode = $format.EndConnectedShape
+            $oldSite = [int]$format.EndConnectionSite
+        }
+        $node = $oldNode
+        if (Test-Property $Arguments $nameKey) {
+            $node = Find-Shape $slide ([pscustomobject]@{shape_name = [string](Get-Argument $Arguments $nameKey)})
+        }
+        if ($null -eq $node) { throw "Specify $nameKey for a detached endpoint." }
+        if ($node.Id -eq $shape.Id) { throw "Cannot attach a connector to itself." }
+        $site = [int](Get-Argument $Arguments $siteKey $oldSite)
+        if ($site -lt 1 -or $site -gt $node.ConnectionSiteCount) { throw "$siteKey $site is invalid for '$($node.Name)'." }
+        $endpointChanges += [pscustomobject]@{ begin = $isBegin; node = $node; site = $site; oldNode = $oldNode; oldSite = $oldSite }
+    }
     if (Test-Property $Arguments "new_name") {
         $newName = [string](Get-Argument $Arguments "new_name")
         Assert-ShapeNameAvailable $slide $newName $shape
-        $shape.Name = $newName
     }
+    $applied = @()
+    try {
+        foreach ($change in $endpointChanges) {
+            if ($change.begin) { $shape.ConnectorFormat.BeginConnect($change.node, $change.site) }
+            else { $shape.ConnectorFormat.EndConnect($change.node, $change.site) }
+            $applied += $change
+        }
+    }
+    catch {
+        foreach ($change in $applied) {
+            if ($change.begin) {
+                if ($null -eq $change.oldNode) { $shape.ConnectorFormat.BeginDisconnect() }
+                else { $shape.ConnectorFormat.BeginConnect($change.oldNode, $change.oldSite) }
+            }
+            else {
+                if ($null -eq $change.oldNode) { $shape.ConnectorFormat.EndDisconnect() }
+                else { $shape.ConnectorFormat.EndConnect($change.oldNode, $change.oldSite) }
+            }
+        }
+        throw
+    }
+    foreach ($change in $applied) {
+        $prefix = if ($change.begin) { "ScientificIllustratorSource" } else { "ScientificIllustratorTarget" }
+        try {
+            $shape.Tags.Add("${prefix}Name", [string]$change.node.Name)
+            $shape.Tags.Add("${prefix}Site", [string]$change.site)
+        } catch {}
+    }
+    if (Test-Property $Arguments "new_name") { $shape.Name = $newName }
     Set-ShapeFromArguments $shape $Arguments
     Show-Slide $application $slideIndex
     return New-ShapeSummary $shape

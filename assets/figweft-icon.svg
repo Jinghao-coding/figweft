@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="title">
+  <title id="title">FigWeft woven mark</title>
+  <rect width="512" height="512" rx="100" fill="#142335"/>
+  <g id="woven-mark" fill="none" stroke-width="42">
+    <path stroke="#EF996C" d="M295.0 112.9L97.0 291.1 M355.0 166.9L157.0 345.1 M415.0 220.9L217.0 399.1"/>
+    <path stroke="#FFCF9D" d="M217.0 112.9L415.0 291.1 M157.0 166.9L355.0 345.1 M97.0 220.9L295.0 399.1"/>
+    <path stroke="#EF996C" d="M275.2 130.7L236.8 165.3 M155.2 238.7L116.8 273.3 M275.2 238.7L236.8 273.3 M395.2 238.7L356.8 273.3 M275.2 346.7L236.8 381.3"/>
+  </g>
+</svg>

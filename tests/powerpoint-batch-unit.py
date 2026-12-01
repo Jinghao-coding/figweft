@@ -4,12 +4,14 @@ import io
 import os
 from pathlib import Path
 import re
+import sys
 import tempfile
 import unittest
 from unittest import mock
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 SPEC = importlib.util.spec_from_file_location("ppt_batch_bridge", ROOT / "scripts/powerpoint-mac-bridge.py")
 BRIDGE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(BRIDGE)

@@ -10,7 +10,6 @@ import { promisify } from "node:util";
 const execFileAsync = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const serverPath = path.join(root, "scripts/powerpoint-server.mjs");
-const unitPath = path.join(root, "tests/wps-bridge-unit.py");
 
 async function findPython() {
   const candidates = [
@@ -69,7 +68,9 @@ function rpcClient(child) {
 }
 
 const python = await findPython();
-await execFileAsync(python, [unitPath], { cwd: root, maxBuffer: 10 * 1024 * 1024 });
+for (const suite of ["wps-bridge-unit.py", "wps-preview-unit.py"]) {
+  await execFileAsync(python, [path.join(root, "tests", suite)], { cwd: root, maxBuffer: 10 * 1024 * 1024 });
+}
 
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), "figweft-wps-test-"));
 const child = spawn(process.execPath, [serverPath], {
@@ -90,6 +91,7 @@ try {
   await rpc.call("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "wps-reliability-smoke", version: "1.0.0" } });
   const listed = await rpc.call("tools/list");
   assert(listed.tools.some((tool) => tool.name === "powerpoint_refresh"));
+  assert(listed.tools.some((tool) => tool.name === "powerpoint_verify_wps_slide"));
 
   const selected = await rpc.call("tools/call", { name: "powerpoint_status", arguments: { host_application: "wps" } });
   assert.equal(selected.isError, undefined);
@@ -112,6 +114,16 @@ try {
 
   const created = await rpc.call("tools/call", { name: "powerpoint_new_presentation", arguments: {} });
   assert.equal(created.isError, undefined);
+
+  const suppressedPreview = await rpc.call("tools/call", {
+    name: "powerpoint_verify_wps_slide", arguments: { slide_index: 1, output_path: path.join(temporary, "review.png") },
+  });
+  assert.equal(suppressedPreview.isError, true);
+  assert.match(suppressedPreview.content[0].text, /FIGWEFT_POWERPOINT_SYNC=0/);
+  const invalidClose = await rpc.call("tools/call", {
+    name: "powerpoint_close_presentation", arguments: { confirm: true, preview_id: "../unrelated.pptx" },
+  });
+  assert.equal(invalidClose.isError, true);
 
   const parallelAdds = await Promise.all(["parallel-a", "parallel-b"].map((name, index) => rpc.call("tools/call", {
     name: "powerpoint_add_shape",

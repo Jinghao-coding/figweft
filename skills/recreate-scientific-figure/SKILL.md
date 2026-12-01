@@ -15,7 +15,7 @@ Read [Adaptive reconstruction workflow](references/adaptive-workflow.md) for rou
 2. Detect backend capabilities and inspect the target document before editing. Preserve existing work and use an isolated document or working copy for a new figure.
 3. Define canvas size, coordinate transform, panel bounds, reading order, palette, typography, alignment anchors, and connector lanes.
 4. Assign stable module/object ids. Record each module's bounds, semantic content, source, representation, grouping, and acceptance conditions in a compact `reconstruction_spec`. Expand object geometry only for the next batch; reuse proven motifs.
-5. For presentations, follow the edit scope in `edit-powerpoint-live`. Use whole figure panels for illustrations and keep titles and changing data editable. For element-by-element reconstruction, use editable text, shapes, attached relationships, and native or editable-composite tables/charts for reconstructable content. Rebuild quantitative charts only from verified data. Choose source crops for genuinely irreducible visual fields; use hybrid modules when they need editable overlays.
+5. For presentations, follow the edit scope in `edit-powerpoint-live`. Place a finished illustration as a whole panel when composing a slide. When the user asks to redraw the figure in WPS or PowerPoint, build its modules, labels and connections with native slide objects. Use native or editable-composite tables/charts for reconstructable data. Rebuild quantitative charts only from verified data. Choose source crops for genuinely irreducible visual fields; use hybrid modules when they need editable overlays.
 
 ## Execute and adapt
 

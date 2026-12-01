@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import plistlib
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -16,6 +17,7 @@ from PIL import Image
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 BRIDGE_PATH = ROOT / "scripts" / "powerpoint-mac-bridge.py"
 SPEC = importlib.util.spec_from_file_location("scientific_illustrator_powerpoint_bridge", BRIDGE_PATH)
 BRIDGE = importlib.util.module_from_spec(SPEC)
@@ -436,10 +438,10 @@ class WpsBridgeReliabilityTests(unittest.TestCase):
                     "start_arrow": "diamond",
                     "end_arrow": "triangle",
                 })
-                _, _, presentation = BRIDGE._load(False)
-                arrow = next(shape for shape in presentation.slides[0].shapes if shape.name == "editable-arrow")
-                self.assertEqual(BRIDGE._get_arrow(arrow, "a:headEnd"), "diamond")
-                self.assertEqual(BRIDGE._get_arrow(arrow, "a:tailEnd"), "triangle")
+                inventory = BRIDGE.action_inspect({"include_line_styles": True})["slides"][0]["shapes"]
+                line = next(item["line_style"] for item in inventory if item["shape_name"] == "editable-arrow")
+                self.assertEqual(line["start_arrow"], "diamond")
+                self.assertEqual(line["end_arrow"], "triangle")
 
     def test_connector_uses_ooxml_connection_sites_and_audits_binding(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -456,8 +458,164 @@ class WpsBridgeReliabilityTests(unittest.TestCase):
                 properties = connector._element.nvCxnSpPr.cNvCxnSpPr
                 self.assertEqual(properties.find("a:stCxn", properties.nsmap).get("id"), str(source["shape_id"]))
                 self.assertEqual(properties.find("a:endCxn", properties.nsmap).get("id"), str(target["shape_id"]))
+                self.assertEqual(properties.find("a:stCxn", properties.nsmap).get("idx"), "3")
+                self.assertEqual(properties.find("a:endCxn", properties.nsmap).get("idx"), "1")
+                shapes = BRIDGE.action_inspect({"include_line_styles": True})["slides"][0]["shapes"]
+                ends = next(item["connections"] for item in shapes if item["shape_name"] == "source-to-target")
+                self.assertEqual(ends["source"], {"shape_id": source["shape_id"], "shape_name": "source", "native_site_index": 3})
+                self.assertEqual(ends["target"], {"shape_id": target["shape_id"], "shape_name": "target", "native_site_index": 1})
                 audit = BRIDGE.action_audit_figure({"slide_index": 1})
                 self.assertNotIn("connector_detached", {item["category"] for item in audit["findings"]})
+
+    def test_connector_metadata_survives_same_ids_on_inserted_slide_and_legacy_session(self):
+        def draw(prefix):
+            return [{"type": "add_shape", "slide_index": 1, "name": prefix + key, "shape": "rectangle",
+                     "left": x, "top": 40, "width": 40, "height": 40} for key, x in (("src", 30), ("dst", 180))] + [
+                {"type": "add_connector", "slide_index": 1, "name": prefix + "edge",
+                 "source_name": prefix + "src", "target_name": prefix + "dst", "connector_type": "straight"}]
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory, path, environment = self.managed_session(temporary)
+            with directory, path, environment:
+                BRIDGE.action_new_presentation({"host_application": "wps"})
+                first = BRIDGE.action_draw_batch({"operations": draw("first-")})
+                self.assertIsNone(first["failure"])
+                first_edge = str(first["results"][-1]["result"]["shape_id"])
+                state = BRIDGE._state()
+                slide_id, metadata = next(iter(state["metadata"]["by_slide"].items()))
+                state["metadata"] = {"connectors": metadata["connectors"], "slides": {"1": {"name": "original"}}}
+                BRIDGE._write_state(state)
+                BRIDGE.action_delete_shape({"slide_index": 1, "shape_name": "first-src", "confirm": True})
+                batch = BRIDGE.action_draw_batch({"operations": [
+                    {"type": "add_slide", "position": 1, "name": "inserted"}, *draw("second-")]})
+                self.assertIsNone(batch["failure"])
+                self.assertEqual(str(batch["results"][-1]["result"]["shape_id"]), first_edge)
+                state, _, prs = BRIDGE._load(False)
+                pages = state["metadata"]["by_slide"]
+                self.assertEqual(pages[str(prs.slides[0].slide_id)]["connectors"][first_edge]["shape_name"], "second-edge")
+                self.assertEqual(pages[slide_id]["connectors"][first_edge]["shape_name"], "first-edge")
+                self.assertEqual(pages[slide_id]["name"], "original")
+                for index, expected in ((1, []), (2, ["first-edge"])):
+                    findings = BRIDGE.action_audit_figure({"slide_index": index})["findings"]
+                    self.assertEqual([f["shape_name"] for f in findings if f["category"] == "connector_detached"], expected)
+                BRIDGE.action_launch({"host_application": "wps", "file_path": state["path"], "visible": False})
+                findings = BRIDGE.action_audit_figure({"slide_index": 2})["findings"]
+                self.assertEqual([(f["shape_name"], f["endpoint"]) for f in findings
+                                  if f["category"] == "connector_detached"], [("first-edge", "source")])
+
+    def test_reused_deleted_id_and_batch_alignment_preserve_real_attachments(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory, path, environment = self.managed_session(temporary)
+            with directory, path, environment:
+                BRIDGE.action_new_presentation({"host_application": "wps"})
+                BRIDGE.action_add_line({"slide_index": 1, "name": "edge", "begin_x": 30, "begin_y": 30,
+                                        "end_x": 160, "end_y": 120})
+                shape = {"slide_index": 1, "shape": "rectangle", "width": 40, "height": 40}
+                BRIDGE.action_add_shape(dict(shape, name="source", left=30, top=30))
+                target = BRIDGE.action_add_shape(dict(shape, name="target", left=160, top=120))
+                batch = BRIDGE.action_draw_batch({"operations": [
+                    {"type": "update_shape", "slide_index": 1, "shape_name": "edge", "source_name": "source",
+                     "source_site": 2, "target_name": "target", "target_site": 4},
+                    {"type": "align_shapes", "slide_index": 1, "alignment": "top", "shape_names": ["source", "target"]},
+                    {"type": "distribute_shapes", "slide_index": 1, "direction": "horizontal",
+                     "relative_to": "slide", "shape_names": ["source", "target"]}]})
+                self.assertIsNone(batch["failure"])
+                _, _, prs = BRIDGE._load(False)
+                edge, source, destination = list(prs.slides[0].shapes)
+                _, positions = BRIDGE._connector_route(edge)
+                self.assertEqual(positions, [BRIDGE._site_in_slide(source, 2), BRIDGE._site_in_slide(destination, 4)])
+                BRIDGE.action_delete_shape({"slide_index": 1, "shape_name": "target", "confirm": True})
+                replacement = BRIDGE.action_add_shape(dict(shape, name="unrelated", left=60, top=200))
+                self.assertEqual(replacement["shape_id"], target["shape_id"])
+                findings = BRIDGE.action_audit_figure({"slide_index": 1})["findings"]
+                self.assertEqual([(f["shape_name"], f["endpoint"]) for f in findings
+                                  if f["category"] == "connector_detached"], [("edge", "target")])
+
+    def test_connector_inside_moved_group_keeps_external_end_on_target(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory, path, environment = self.managed_session(temporary)
+            with directory, path, environment:
+                BRIDGE.action_new_presentation({"host_application": "wps"})
+                for name, x, y in (("inside", 30, 40), ("outside", 180, 120)):
+                    BRIDGE.action_add_shape({"slide_index": 1, "shape": "rectangle", "name": name,
+                                             "left": x, "top": y, "width": 40, "height": 40})
+                BRIDGE.action_add_connector({"slide_index": 1, "name": "route", "source_name": "inside",
+                                             "source_site": 2, "target_name": "outside", "target_site": 4})
+                BRIDGE.action_group_shapes({"slide_index": 1, "name": "module", "shape_names": ["inside", "route"]})
+                BRIDGE.action_update_shape({"slide_index": 1, "shape_name": "module", "left": 90, "top": 145})
+                _, _, prs = BRIDGE._load(False)
+                shapes = {s.name: s for s in BRIDGE._nested_shapes(prs.slides[0].shapes)}
+                route = shapes["route"]
+                _, points = BRIDGE._connector_route(route)
+                page_points = [BRIDGE._group_space(p, route._element) for p in points]
+                expected = [BRIDGE._site_in_slide(shapes["inside"], 2), BRIDGE._site_in_slide(shapes["outside"], 4)]
+                for actual, wanted in zip(page_points, expected):
+                    for x, y in zip(actual, wanted):
+                        self.assertAlmostEqual(x, y, delta=1)
+
+    def test_steervte_import_rebind_and_move_preserve_custom_bend_and_opposite_binding(self):
+        def findings():
+            return {(f["shape_name"], f["endpoint"]) for f in BRIDGE.action_audit_figure(
+                {"slide_index": 2, "max_findings": 200})["findings"] if f["category"].startswith("connector_")}
+
+        def objects():
+            _, _, prs = BRIDGE._load(False)
+            return {s.name: s for s in BRIDGE._nested_shapes(prs.slides[1].shapes)}
+
+        def reference(connector, tag):
+            ref = connector._element.nvCxnSpPr.cNvCxnSpPr.find(BRIDGE.qn(tag))
+            return dict(ref.attrib) if ref is not None else None
+
+        with tempfile.TemporaryDirectory() as temporary:
+            directory, path, environment = self.managed_session(temporary)
+            with directory, path, environment:
+                sample = BRIDGE.Presentation(ROOT / "examples" / "paper-figures" / "paper-figures-editable.pptx")
+                missing = {"truth-crop-rgb": "a:stCxn", "video-frame-condition": "a:stCxn",
+                           "vae-decode-out": "a:endCxn"}
+                for shape in sample.slides[1].shapes:
+                    if shape.name in missing:
+                        props = shape._element.nvCxnSpPr.cNvCxnSpPr
+                        ref = props.find(BRIDGE.qn(missing[shape.name]))
+                        if ref is not None:
+                            props.remove(ref)
+                source = Path(temporary) / "steervte.pptx"
+                sample.save(source)
+                BRIDGE.action_launch({"file_path": str(source), "host_application": "wps", "visible": False})
+                self.assertNotEqual(Path(BRIDGE._state()["path"]).resolve(), source.resolve())
+                self.assertEqual(findings(), {("truth-crop-rgb", "source"), ("video-frame-condition", "source"),
+                                              ("vae-decode-out", "target")})
+                shapes = objects()
+                edge = shapes["video-frame-condition"]
+                _, original = BRIDGE._connector_route(edge)
+                self.assertGreater(len(original), 2)
+                old_target = reference(edge, "a:endCxn")
+                old_line = edge._element.spPr.ln.xml
+                new_start = BRIDGE._site_in_slide(shapes["video-frame"], 1)
+                BRIDGE.action_update_shape({"slide_index": 2, "shape_name": edge.name,
+                                            "source_name": "video-frame", "source_site": 1})
+                edge = objects()[edge.name]
+                self.assertEqual(reference(edge, "a:stCxn")["id"], str(shapes["video-frame"].shape_id))
+                self.assertEqual(reference(edge, "a:endCxn"), old_target)
+                self.assertEqual(edge._element.spPr.ln.xml, old_line)
+                _, repaired = BRIDGE._connector_route(edge)
+                for actual, expected in zip(repaired, [new_start, *original[1:]]):
+                    for x, y in zip(actual, expected):
+                        self.assertAlmostEqual(x, y, delta=1)
+                BRIDGE.action_update_shape({"slide_index": 2, "shape_name": "video-frame",
+                                            "left": shapes["video-frame"].left.pt + 15})
+                edge = objects()[edge.name]
+                _, moved = BRIDGE._connector_route(edge)
+                for actual, expected in zip(moved, [(new_start[0] + BRIDGE._pt(15), new_start[1]), *original[1:]]):
+                    for x, y in zip(actual, expected):
+                        self.assertAlmostEqual(x, y, delta=1)
+                self.assertEqual(reference(edge, "a:endCxn"), old_target)
+                self.assertEqual(edge._element.spPr.ln.xml, old_line)
+                self.assertEqual(findings(), {("truth-crop-rgb", "source"), ("vae-decode-out", "target")})
+                batch = BRIDGE.action_draw_batch({"operations": [
+                    {"type": "update_shape", "slide_index": 2, "shape_name": "truth-crop-rgb", "source_name": "truth-frame"},
+                    {"type": "update_shape", "slide_index": 2, "shape_name": "vae-decode-out", "target_name": "out-frame"}]})
+                self.assertIsNone(batch["failure"])
+                self.assertEqual(findings(), set())
 
     def test_resized_group_ungroups_without_jumping_back(self):
         with tempfile.TemporaryDirectory() as temporary:

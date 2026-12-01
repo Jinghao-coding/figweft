@@ -4,7 +4,8 @@ import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import { currentDocument, reloadFromDisk } from "./drawio-document.mjs";
+import { currentDocument, drawioImageValue, markerProperties, markerStyle, reloadFromDisk, snapshotData, withEditor } from "./drawio-document.mjs";
+import { renderedFonts } from "./drawio-fonts.mjs";
 import { checkFileArgs, atomicWrite, readImage } from "./file-access.mjs";
 import os from "node:os";
 import net from "node:net";
@@ -12,7 +13,7 @@ import { drawioInstallHint, resolveDrawioExecutable } from "./drawio-path.mjs";
 import { planReconstruction, reconstructionPlanTool } from "./adaptive-planner.mjs";
 
 const SERVER_NAME = "figweft-drawio";
-const SERVER_VERSION = "2.0.0";
+const SERVER_VERSION = "2.0.1";
 const DRAWIO = resolveDrawioExecutable();
 const DEFAULT_PORT = Number(process.env.FIGWEFT_DRAWIO_PORT || process.env.DRAWIO_LIVE_PORT || 9343);
 const PROFILE_ROOT = process.env.DRAWIO_LIVE_PROFILE || path.join(os.homedir(), ".codex", "figweft", "drawio");
@@ -57,6 +58,13 @@ const pointSchema = {
   additionalProperties: false,
 };
 
+const labelProperties = {
+  font_family: { type: "string", minLength: 1, pattern: "^[^;\\r\\n]+$", description: "Draw.io font family, for example PingFang SC." },
+  text_align: { type: "string", enum: ["left", "center", "right"] },
+  vertical_align: { type: "string", enum: ["top", "middle", "bottom"] },
+  convert_to_svg: { type: "boolean", description: "Export a supported formatted label as native SVG text for readers without HTML foreignObject support." },
+};
+
 const shapeProperties = {
   id: { type: "string", description: "Stable cell id used by later edges/updates." },
   label: { type: "string", default: "" },
@@ -74,11 +82,17 @@ const shapeProperties = {
   stroke_color: { type: "string" },
   font_color: { type: "string" },
   font_size: { type: "number", minimum: 1, maximum: 200 },
+  ...labelProperties,
   stroke_width: { type: "number", minimum: 0, maximum: 50 },
 };
 
 const tools = [
   reconstructionPlanTool("drawio_live_plan_reconstruction"),
+  {
+    name: "drawio_live_inspect_fonts",
+    description: "Read the requested font and the font families actually rendering a visible cell's label. Inspect both Chinese and Latin glyphs when diagnosing substitution.",
+    inputSchema: { type: "object", required: ["cell_id"], properties: { cell_id: { type: "string", minLength: 1 } }, additionalProperties: false },
+  },
   {
     name: "drawio_live_reload_from_disk",
     description: "Synchronize the named open .drawio file with its saved version and verify the editable pages. Pending edits are preserved.",
@@ -193,6 +207,7 @@ const tools = [
         curved: { type: "boolean" },
         start_arrow: { type: "string", default: "none" },
         end_arrow: { type: "string", default: "none" },
+        ...markerProperties,
         start_clearance: { type: "number", minimum: 0, default: 0, description: "Trim this many canvas units from the beginning of the routed polyline." },
         end_clearance: { type: "number", minimum: 0, default: 0, description: "Trim this many canvas units from the end so the arrowhead does not intrude into a target object." },
         waypoints: { type: "array", maxItems: 100, items: pointSchema },
@@ -220,6 +235,7 @@ const tools = [
         curved: { type: "boolean" },
         start_arrow: { type: "string" },
         end_arrow: { type: "string" },
+        ...markerProperties,
         exit_x: { type: "number", minimum: 0, maximum: 1 },
         exit_y: { type: "number", minimum: 0, maximum: 1 },
         entry_x: { type: "number", minimum: 0, maximum: 1 },
@@ -258,6 +274,7 @@ const tools = [
         stroke_width: { type: "number", minimum: 0, maximum: 20, default: 1 },
         font_color: { type: "string", default: "#1F2937" },
         font_size: { type: "number", minimum: 1, maximum: 200, default: 12 },
+        ...labelProperties,
         pause_after_ms: { type: "integer", minimum: 0, maximum: 10000 },
       },
       additionalProperties: false,
@@ -279,6 +296,7 @@ const tools = [
         stroke_color: { type: "string" },
         font_color: { type: "string" },
         font_size: { type: "number", minimum: 1, maximum: 200 },
+        ...labelProperties,
         pause_after_ms: { type: "integer", minimum: 0, maximum: 10000 },
       },
       additionalProperties: false,
@@ -327,7 +345,7 @@ const tools = [
   },
   {
     name: "drawio_live_update_cell",
-    description: "Change one existing visible cell's label, full style, position, or size in place. The edit appears immediately and participates in draw.io undo.",
+    description: "Edit a cell in place. Update a connector’s source, target, or control points without recreating it. Set stroke_width in canvas units, stroke_color, dashed, or arrowheads independently.",
     inputSchema: {
       type: "object",
       required: ["id"],
@@ -335,6 +353,24 @@ const tools = [
         id: { type: "string" },
         label: { type: "string" },
         style: { type: "string" },
+        ...labelProperties,
+        stroke_width: shapeProperties.stroke_width,
+        stroke_color: { type: "string", pattern: "^(#[0-9a-fA-F]{6}|none)$" },
+        dashed: { type: "boolean" },
+        start_arrow: { type: "string", pattern: "^[a-zA-Z0-9_-]+$" },
+        end_arrow: { type: "string", pattern: "^[a-zA-Z0-9_-]+$" },
+        ...markerProperties,
+        source: { type: "string", minLength: 1, description: "New source vertex ID. The other end stays attached." },
+        target: { type: "string", minLength: 1, description: "New target vertex ID. The other end stays attached." },
+        waypoints: { type: "array", maxItems: 100, items: pointSchema, description: "Replace the complete list of control points in the edge parent’s coordinates. Use [] to clear it." },
+        waypoint: {
+          type: "object", additionalProperties: false, required: ["index"],
+          anyOf: [{ required: ["x"] }, { required: ["y"] }],
+          properties: { index: { type: "integer", minimum: 0 }, x: { type: "number" }, y: { type: "number" } },
+          description: "Move one existing control point by zero-based index, as listed by inspect. Supply x, y, or both.",
+        },
+        font_color: { type: "string" },
+        font_size: { type: "number", minimum: 1, maximum: 200 },
         x: { type: "number" },
         y: { type: "number" },
         width: { type: "number", exclusiveMinimum: 0 },
@@ -403,13 +439,14 @@ const tools = [
   },
   {
     name: "drawio_live_align_cells",
-    description: "Align two or more editable cells to an exact shared edge or center. Selection alignment preserves the outer selection bounds; page alignment uses the current draw.io page.",
+    description: "Align editable cells to a shared edge or center using the selection, page, or a fixed reference cell in the selection.",
     inputSchema: {
       type: "object",
       required: ["cell_ids", "alignment"],
       properties: {
         cell_ids: { type: "array", minItems: 2, maxItems: 500, uniqueItems: true, items: { type: "string", minLength: 1 } },
         alignment: { type: "string", enum: ["left", "center", "right", "top", "middle", "bottom"] },
+        anchor_id: { type: "string", minLength: 1, description: "Keep this member of cell_ids fixed and align the other cells to it." },
         relative_to: { type: "string", enum: ["selection", "page"], default: "selection" },
         pause_after_ms: { type: "integer", minimum: 0, maximum: 10000 },
       },
@@ -438,6 +475,12 @@ const tools = [
       type: "object",
       properties: {
         alignment_tolerance: { type: "number", minimum: 0.05, maximum: 100, default: 1 },
+        intentional_crossings: { type: "array", description: "Verified crossings that carry meaning in the reference diagram. Each entry applies only to the two named connectors.", items: {
+          type: "object", required: ["edge_ids", "reason"], additionalProperties: false, properties: {
+            edge_ids: { type: "array", minItems: 2, maxItems: 2, uniqueItems: true, items: { type: "string", minLength: 1 } },
+            reason: { type: "string", minLength: 1 },
+          },
+        } },
         endpoint_clearance: { type: "number", minimum: 0, maximum: 100, default: 2 },
         text_overflow_tolerance: { type: "number", minimum: 0, maximum: 100, default: 2 },
         large_raster_area_ratio: { type: "number", minimum: 0.001, maximum: 1, default: 0.08 },
@@ -482,20 +525,25 @@ const tools = [
     description: "Read a compact inventory of cells from the currently visible draw.io model for subsequent live edits.",
     inputSchema: {
       type: "object",
-      properties: { max_cells: { type: "integer", minimum: 1, maximum: 2000, default: 500 } },
+      properties: {
+        max_cells: { type: "integer", minimum: 1, maximum: 2000, default: 500 },
+        cell_ids: { type: "array", minItems: 1, items: { type: "string" }, description: "Return these cells from the active page." },
+        include_line_styles: { type: "boolean", description: "Include resolved stroke widths in canvas units, colors, dash patterns and arrowheads." },
+      },
       additionalProperties: false,
     },
   },
   {
     name: "drawio_live_save_snapshot",
     description:
-      "Save the current already-visible live draw.io model to an uncompressed .drawio file. This serializes the canvas after live drawing; it does not construct XML first and then open it.",
+      "Save the complete open draw.io document, including edits on the visible canvas and the other pages. Set current_page_only to export just the visible page to a separate file.",
     inputSchema: {
       type: "object",
       required: ["output_path"],
       properties: {
         output_path: { type: "string" },
-        page_name: { type: "string", default: "Live drawing" },
+        page_name: { type: "string", description: "Optional new name for the active page in the saved snapshot." },
+        current_page_only: { type: "boolean", default: false },
         overwrite: { type: "boolean", default: false },
       },
       additionalProperties: false,
@@ -569,14 +617,6 @@ function sleep(ms) {
   return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
-function xmlEscape(value = "") {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
-}
-
 function ensureStyle(style = "") {
   return style && !style.endsWith(";") ? `${style};` : style;
 }
@@ -587,6 +627,23 @@ function setStyle(style, key, value) {
   const filtered = entries.filter((entry) => entry.split("=", 1)[0] !== key);
   filtered.push(`${key}=${value}`);
   return `${filtered.join(";")};`;
+}
+
+function textStyleUpdates(args) {
+  if (args.font_family !== undefined && (typeof args.font_family !== "string" || !args.font_family.trim() || /[;\r\n]/.test(args.font_family))) {
+    throw new Error("font_family must be a nonempty font family without draw.io style delimiters.");
+  }
+  return Object.entries({ fontFamily: args.font_family, align: args.text_align, verticalAlign: args.vertical_align,
+    fontSize: args.font_size, fontColor: args.font_color, convertToSvg: args.convert_to_svg === undefined ? undefined : Number(args.convert_to_svg),
+  }).filter(([, value]) => value !== undefined);
+}
+
+// Also runs in the draw.io renderer for edits to existing styles.
+function patchStyle(style, updates) {
+  if (!updates.length) return style;
+  const keys = new Set(updates.map(([key]) => key));
+  const parts = (style || "").split(";").filter(entry => entry && !keys.has(entry.split("=", 1)[0]));
+  return [...parts, ...updates.map(([key, value]) => key + "=" + value)].join(";") + ";";
 }
 
 function shapeStyle(shape = "rounded") {
@@ -606,6 +663,7 @@ function edgeStyle(args, defaultStyle = "edgeStyle=orthogonalEdgeStyle;rounded=0
   if (args.curved !== undefined) style = setStyle(style, "curved", args.curved ? 1 : 0);
   style = setStyle(style, "startArrow", args.start_arrow);
   style = setStyle(style, "endArrow", args.end_arrow);
+  for (const [key, value] of Object.entries(markerStyle(args))) style = setStyle(style, key, value);
   style = setStyle(style, "exitX", args.exit_x);
   style = setStyle(style, "exitY", args.exit_y);
   style = setStyle(style, "entryX", args.entry_x);
@@ -935,8 +993,8 @@ async function addImage(args, execution = directExecution) {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${wrapperWidth}" height="${wrapperHeight}" viewBox="0 0 ${wrapperWidth} ${wrapperHeight}"><image href="${imageDataUrl}" x="${imageX}" y="${imageY}" width="${imageWidth}" height="${imageHeight}" preserveAspectRatio="none"/></svg>`;
     imageDataUrl = `data:image/svg+xml;base64,${Buffer.from(svg, "utf8").toString("base64")}`;
   }
-  const style = ensureStyle(`shape=image;html=1;imageAspect=${args.preserve_aspect === false ? 0 : 1};aspect=${args.preserve_aspect === false ? "" : "fixed"};image=${imageDataUrl};verticalLabelPosition=bottom;verticalAlign=top;`);
-  const payload = JSON.stringify({ ...args, image_path: imagePath, style });
+  const style = ensureStyle(`shape=image;html=1;imageAspect=${args.preserve_aspect === false ? 0 : 1};aspect=${args.preserve_aspect === false ? "" : "fixed"};image=${drawioImageValue(imageDataUrl)};verticalLabelPosition=bottom;verticalAlign=top;`);
+  const payload = JSON.stringify({ ...args, source_name: path.basename(imagePath), style });
   const value = await execution.evaluate(`
     const a = ${payload};
     const model = graph.getModel();
@@ -949,7 +1007,7 @@ async function addImage(args, execution = directExecution) {
     metadata.setAttribute('scientificIllustratorAtomicRasterUnit', String(a.atomic_raster_unit === true));
     metadata.setAttribute('scientificIllustratorContainsReconstructableContent', String(a.contains_reconstructable_content === true));
     metadata.setAttribute('scientificIllustratorDecompositionNote', a.decomposition_note);
-    metadata.setAttribute('scientificIllustratorSourcePath', a.image_path);
+    metadata.setAttribute('scientificIllustratorSourceName', a.source_name);
     metadata.setAttribute('scientificIllustratorCropLeftPercent', String(Number(a.crop_left_percent || 0)));
     metadata.setAttribute('scientificIllustratorCropTopPercent', String(Number(a.crop_top_percent || 0)));
     metadata.setAttribute('scientificIllustratorCropRightPercent', String(Number(a.crop_right_percent || 0)));
@@ -1110,8 +1168,7 @@ async function addShape(args, execution = directExecution) {
   let style = explicitStyleOverride ? args.style : shapeContainsFullStyle ? requestedShape : shapeStyle(requestedShape);
   style = setStyle(style, "fillColor", args.fill_color);
   style = setStyle(style, "strokeColor", args.stroke_color);
-  style = setStyle(style, "fontColor", args.font_color);
-  style = setStyle(style, "fontSize", args.font_size);
+  style = patchStyle(style, textStyleUpdates(args));
   style = setStyle(style, "strokeWidth", args.stroke_width);
   style = ensureStyle(style);
   const payload = JSON.stringify({ ...args, requested_shape: requestedShape, validate_requested_name: !explicitStyleOverride && !shapeContainsFullStyle && !BASELINE_SHAPE_SET.has(requestedShape), shape_validation: explicitStyleOverride || shapeContainsFullStyle ? "verified-explicit-style" : "registered-or-baseline", style });
@@ -1189,7 +1246,7 @@ async function addTable(args, execution = directExecution) {
   for (let row = 0; row < data.length; row += 1) {
     if ((data[row] || []).length > args.columns) throw new Error(`Table data row ${row + 1} has more than columns=${args.columns} values.`);
   }
-  const payload = JSON.stringify(args);
+  const payload = JSON.stringify({ ...args, label_style: textStyleUpdates({ ...args, font_color: undefined, font_size: undefined }) });
   const value = await execution.evaluate(`
     const a = ${payload};
     const model = graph.getModel();
@@ -1223,7 +1280,7 @@ async function addTable(args, execution = directExecution) {
           const id = a.id + '-r' + row + '-c' + column;
           const raw = a.data?.[row - 1]?.[column - 1];
           const label = raw === undefined || raw === null ? '' : String(raw);
-          graph.insertVertex(group, id, label, (column - 1) * cellWidth, (row - 1) * cellHeight, cellWidth, cellHeight, style);
+          graph.insertVertex(group, id, label, (column - 1) * cellWidth, (row - 1) * cellHeight, cellWidth, cellHeight, (${patchStyle})(style, a.label_style));
           ids.push(id);
         }
       }
@@ -1237,7 +1294,7 @@ async function addTable(args, execution = directExecution) {
 }
 
 async function updateTableCell(args, execution = directExecution) {
-  const payload = JSON.stringify({ ...args, id: `${args.table_id}-r${args.row}-c${args.column}` });
+  const payload = JSON.stringify({ ...args, id: `${args.table_id}-r${args.row}-c${args.column}`, label_style: textStyleUpdates(args) });
   const value = await execution.evaluate(`
     const a = ${payload};
     const model = graph.getModel();
@@ -1255,8 +1312,7 @@ async function updateTableCell(args, execution = directExecution) {
       let style = a.style !== undefined ? a.style : (cell.style || '');
       style = set(style, 'fillColor', a.fill_color);
       style = set(style, 'strokeColor', a.stroke_color);
-      style = set(style, 'fontColor', a.font_color);
-      style = set(style, 'fontSize', a.font_size);
+      style = (${patchStyle})(style, a.label_style);
       model.setStyle(cell, style);
     } finally { model.endUpdate(); }
     presentation.setSelectionCell(cell);
@@ -1566,6 +1622,9 @@ async function setZOrder(args, execution = directExecution) {
 }
 
 async function alignCells(args, execution = directExecution) {
+  if (args.anchor_id !== undefined && (!args.cell_ids.includes(args.anchor_id) || args.relative_to === "page")) {
+    throw new Error("anchor_id must name a selected cell and uses selection-relative alignment.");
+  }
   const payload = JSON.stringify(args);
   const value = await execution.evaluate(`
     const a = ${payload};
@@ -1596,7 +1655,9 @@ async function alignCells(args, execution = directExecution) {
       bottom: Math.max(...bounds.map((bound) => bound.y + bound.height)),
     };
     const page = { left: 0, top: 0, right: Number(graph.pageFormat?.width || 850) * Number(graph.pageScale || 1), bottom: Number(graph.pageFormat?.height || 1100) * Number(graph.pageScale || 1) };
-    const frame = a.relative_to === 'page' ? page : selection;
+    const anchor = a.anchor_id === undefined ? null : bounds[a.cell_ids.indexOf(a.anchor_id)];
+    const frame = anchor ? { left: anchor.x, top: anchor.y, right: anchor.x + anchor.width, bottom: anchor.y + anchor.height }
+      : a.relative_to === 'page' ? page : selection;
     const target = {
       left: frame.left,
       center: (frame.left + frame.right) / 2,
@@ -1608,6 +1669,7 @@ async function alignCells(args, execution = directExecution) {
     model.beginUpdate();
     try {
       cells.forEach((cell, index) => {
+        if (cell.id === a.anchor_id) return;
         const bound = bounds[index];
         let dx = 0;
         let dy = 0;
@@ -1623,7 +1685,7 @@ async function alignCells(args, execution = directExecution) {
     graph.view.validate();
     const items = cells.map((cell) => ({ id: cell.id, geometry: cell.geometry ? { x: cell.geometry.x, y: cell.geometry.y, width: cell.geometry.width, height: cell.geometry.height } : null, bounds: boundsFor(cell) }));
     presentation.setSelectionCells(cells);
-    return { alignment: a.alignment, relative_to: a.relative_to || 'selection', target_coordinate: target, cells: items };
+    return { alignment: a.alignment, relative_to: anchor ? 'anchor' : a.relative_to || 'selection', anchor_id: a.anchor_id, target_coordinate: target, cells: items };
   `);
   await execution.pause(args.pause_after_ms ?? live.stepDelayMs);
   return value;
@@ -1683,19 +1745,48 @@ async function distributeCells(args, execution = directExecution) {
 }
 
 async function updateCell(args, execution = directExecution) {
-  const payload = JSON.stringify(args);
+  const stroke = Object.entries({ strokeWidth: args.stroke_width, strokeColor: args.stroke_color,
+    dashed: args.dashed === undefined ? undefined : Number(args.dashed), startArrow: args.start_arrow, endArrow: args.end_arrow, ...markerStyle(args),
+  }).filter(([, value]) => value !== undefined);
+  const payload = JSON.stringify({ ...args, style_updates: [...textStyleUpdates(args), ...stroke] });
   const value = await execution.evaluate(`
     const a = ${payload};
     const model = graph.getModel();
     const cell = model.getCell(a.id);
     if (!cell) throw new Error('Cell not found: ' + a.id);
+    const editRoute = a.source !== undefined || a.target !== undefined || a.waypoints !== undefined || a.waypoint !== undefined;
+    const editGeometry = a.x !== undefined || a.y !== undefined || a.width !== undefined || a.height !== undefined;
+    if (editRoute && !cell.edge) throw new Error('Only edges have endpoints and waypoints: ' + a.id);
+    if ((editRoute || editGeometry) && !cell.geometry) throw new Error('Cell has no geometry: ' + a.id);
+    if (a.waypoints !== undefined && a.waypoint !== undefined) throw new Error('Choose waypoints or waypoint in one update.');
+    if (a.waypoint !== undefined) {
+      const point = a.waypoint;
+      if (!point || !Number.isInteger(point.index) || point.index < 0 || !cell.geometry.points?.[point.index]) throw new Error('Waypoint index does not exist.');
+      if (point.x === undefined && point.y === undefined || point.x !== undefined && !Number.isFinite(point.x) || point.y !== undefined && !Number.isFinite(point.y)) throw new Error('A waypoint edit needs a finite x or y.');
+    }
+    if (a.waypoints !== undefined && (!Array.isArray(a.waypoints) || a.waypoints.length > 100 || !a.waypoints.every(p => p && Number.isFinite(p.x) && Number.isFinite(p.y)))) throw new Error('Supply up to 100 finite waypoint coordinates.');
+    const terminals = [];
+    for (const end of ['source', 'target']) {
+      if (a[end] === undefined) continue;
+      const vertex = model.getCell(a[end]);
+      if (!vertex?.vertex) throw new Error('Unknown endpoint vertex: ' + a[end]);
+      terminals.push({ vertex, source: end === 'source' });
+    }
     model.beginUpdate();
     try {
       if (a.label !== undefined) graph.cellLabelChanged(cell, a.label, false);
-      if (a.style !== undefined) model.setStyle(cell, a.style);
-      if (a.x !== undefined || a.y !== undefined || a.width !== undefined || a.height !== undefined) {
-        if (!cell.geometry) throw new Error('Cell has no geometry: ' + a.id);
+      if (a.style !== undefined || a.style_updates.length) model.setStyle(cell, (${patchStyle})(a.style ?? cell.style, a.style_updates));
+      for (const end of terminals) model.setTerminal(cell, end.vertex, end.source);
+      if (editGeometry || editRoute) {
         const geo = cell.geometry.clone();
+        for (const end of terminals) geo.setTerminalPoint(null, end.source);
+        if (a.waypoints !== undefined) geo.points = a.waypoints.map(p => new mxPoint(p.x, p.y));
+        if (a.waypoint !== undefined) {
+          const { index, x, y } = a.waypoint;
+          const current = geo.points[index];
+          geo.points = geo.points.slice();
+          geo.points[index] = new mxPoint(x ?? current.x, y ?? current.y);
+        }
         if (a.x !== undefined) geo.x = Number(a.x);
         if (a.y !== undefined) geo.y = Number(a.y);
         if (a.width !== undefined) geo.width = Number(a.width);
@@ -1705,7 +1796,7 @@ async function updateCell(args, execution = directExecution) {
     } finally { model.endUpdate(); }
     presentation.setSelectionCell(cell);
     presentation.scrollCellToVisible(cell);
-    return { id: cell.id, label: graph.convertValueToString(cell), geometry: cell.geometry, style: cell.style };
+    return { id: cell.id, source: cell.source?.id, target: cell.target?.id, label: graph.convertValueToString(cell), geometry: cell.geometry, style: cell.style };
   `);
   await execution.pause(args.pause_after_ms ?? live.stepDelayMs);
   return value;
@@ -1723,6 +1814,7 @@ async function fitView(zoomPercent, execution = directExecution) {
 async function auditFigure(args = {}) {
   const payload = JSON.stringify({
     alignment_tolerance: args.alignment_tolerance ?? 1,
+    intentional_crossings: args.intentional_crossings ?? [],
     endpoint_clearance: args.endpoint_clearance ?? 2,
     text_overflow_tolerance: args.text_overflow_tolerance ?? 2,
     large_raster_area_ratio: args.large_raster_area_ratio ?? 0.08,
@@ -1739,6 +1831,9 @@ async function auditFigure(args = {}) {
     const pageHeight = Number(graph.pageFormat?.height || 1100) * Number(graph.pageScale || 1);
     const pageArea = Math.max(1, pageWidth * pageHeight);
     const findings = [];
+    const pairKey = ids => JSON.stringify([...ids].sort());
+    const expectedCrossings = new Map(a.intentional_crossings.map(entry => [pairKey(entry.edge_ids), entry.reason]));
+    const confirmedCrossings = [];
     const addFinding = (category, severity, objects, evidence, correction, acceptance) => {
       if (findings.length >= Number(a.max_findings)) return;
       findings.push({ category, severity, objects: Array.from(objects || []).map(String), evidence, correction, acceptance });
@@ -1930,7 +2025,12 @@ async function auditFigure(args = {}) {
             crossing = strictSegmentCrossing(firstRoute[firstSegment - 1], firstRoute[firstSegment], secondRoute[secondSegment - 1], secondRoute[secondSegment], Number(a.endpoint_clearance));
           }
         }
-        if (crossing) addFinding('connector-crossing', 'hard', [first.id, second.id], 'Two unrelated connector routes cross near (' + Math.round(crossing.x * 100) / 100 + ',' + Math.round(crossing.y * 100) / 100 + ').', 'Assign separate routing lanes or move the affected nodes, then reroute the named edges.', 'Unrelated connector routes do not cross.');
+        if (crossing) {
+          const ids = [first.id, second.id];
+          const reason = expectedCrossings.get(pairKey(ids));
+          if (reason) confirmedCrossings.push({ edge_ids: ids, reason, point: crossing });
+          else addFinding('connector-crossing', 'hard', ids, 'Two unrelated connector routes cross near (' + Math.round(crossing.x * 100) / 100 + ',' + Math.round(crossing.y * 100) / 100 + ').', 'Check the source topology and reroute the named edges if the crossing is unintended.', 'Every remaining crossing is deliberate and traceable to a named connector pair.');
+        }
       }
     }
 
@@ -1939,10 +2039,11 @@ async function auditFigure(args = {}) {
       const id = String(cell.id || '');
       const key = id.replace(/[-_]\\d+$/, '-*');
       if (key === id) continue;
-      if (!seriesGroups.has(key)) seriesGroups.set(key, []);
-      seriesGroups.get(key).push(cell);
+      const siblings = JSON.stringify([cell.parent?.id, key]);
+      if (!seriesGroups.has(siblings)) seriesGroups.set(siblings, { key, group: [] });
+      seriesGroups.get(siblings).group.push(cell);
     }
-    for (const [key, group] of seriesGroups) {
+    for (const { key, group } of seriesGroups.values()) {
       if (group.length < 3) continue;
       const items = group.map((cell) => ({ cell, bounds: boundsFor(cell) })).filter((item) => item.bounds);
       if (items.length < 3) continue;
@@ -1951,9 +2052,6 @@ async function auditFigure(args = {}) {
       const rangeX = Math.max(...centersX) - Math.min(...centersX);
       const rangeY = Math.max(...centersY) - Math.min(...centersY);
       const verticalSeries = rangeY >= rangeX;
-      const crossValues = items.map((item) => verticalSeries ? item.bounds.x : item.bounds.y);
-      const crossSpread = Math.max(...crossValues) - Math.min(...crossValues);
-      if (crossSpread > Number(a.alignment_tolerance)) addFinding('repeated-series-misalignment', 'hard', items.map((item) => item.cell.id), "Repeated series '" + key + "' has cross-axis spread " + Math.round(crossSpread * 100) / 100 + ', above the alignment tolerance.', 'Use drawio_live_align_cells on the repeated objects, preserving the planned outer bounds.', 'Cross-axis edges are equal within the alignment tolerance.');
       const ordered = items.sort((first, second) => verticalSeries ? first.bounds.y - second.bounds.y : first.bounds.x - second.bounds.x);
       const gaps = [];
       for (let index = 1; index < ordered.length; index += 1) {
@@ -1961,6 +2059,22 @@ async function auditFigure(args = {}) {
         const current = ordered[index].bounds;
         gaps.push(verticalSeries ? current.y - (previous.y + previous.height) : current.x - (previous.x + previous.width));
       }
+      // A numeric suffix also occurs on stacked replicas and two-dimensional
+      // tile layouts. Infer a row/column only from separated siblings that
+      // share a band on the perpendicular axis.
+      const crossAxis = verticalSeries ? 'x' : 'y';
+      const crossSize = verticalSeries ? 'width' : 'height';
+      const starts = items.map(({ bounds }) => bounds[crossAxis]);
+      const ends = items.map(({ bounds }) => bounds[crossAxis] + bounds[crossSize]);
+      const tolerance = Number(a.alignment_tolerance);
+      if (gaps.some(gap => gap < -tolerance) || Math.min(...ends) <= Math.max(...starts)) continue;
+      const spreadOf = values => Math.max(...values) - Math.min(...values);
+      const centers = starts.map((value, i) => (value + ends[i]) / 2);
+      const crossSpread = Math.min(spreadOf(starts), spreadOf(centers), spreadOf(ends));
+      // Differently sized, differently aligned tiles do not supply evidence
+      // of a common alignment merely because their IDs are consecutive.
+      if (crossSpread > tolerance && spreadOf(items.map(({ bounds }) => bounds[crossSize])) > tolerance) continue;
+      if (crossSpread > tolerance) addFinding('repeated-series-misalignment', 'hard', items.map((item) => item.cell.id), "Repeated series '" + key + "' differs by at least " + Math.round(crossSpread * 100) / 100 + ' across its edge and center alignments.', 'Align the named siblings to the intended common edge or center.', 'The selected alignment is within tolerance.');
       if (gaps.length >= 2) {
         const spread = Math.max(...gaps) - Math.min(...gaps);
         if (spread > 2 * Number(a.alignment_tolerance)) addFinding('repeated-series-unequal-spacing', 'warning', ordered.map((item) => item.cell.id), "Repeated series '" + key + "' gap spread is " + Math.round(spread * 100) / 100 + '.', 'Use drawio_live_distribute_cells or exact coordinates after fixing the outer endpoints.', 'Repeated gaps differ by no more than twice the alignment tolerance.');
@@ -1975,6 +2089,7 @@ async function auditFigure(args = {}) {
       backend: 'drawio',
       page_size: { width: pageWidth, height: pageHeight, visible: !!graph.pageVisible },
       object_counts: { total: allCells.length, vertices: vertices.length, edges: edges.length, pictures: pictures.length, native_or_composite: allCells.length - pictures.length },
+      intentional_crossings: confirmedCrossings,
       picture_audit: pictureAudits,
       hard_failure_count: hardFailures.length,
       warning_count: warnings.length,
@@ -2242,6 +2357,11 @@ async function handleTool(name, args = {}) {
       return { value: await fitView(args.zoom_percent), imageData: await captureScreenshot() };
     case "drawio_live_draw_sequence":
       return drawSequence(args);
+    case "drawio_live_inspect_fonts": {
+      await ensureConnected();
+      await recoverGraphReference();
+      return { value: await renderedFonts(callCdp, graphLookup, args.cell_id) };
+    }
     case "drawio_live_inspect": {
       const maxCells = args.max_cells || 500;
       const value = await graphEval(`
@@ -2255,7 +2375,20 @@ async function handleTool(name, args = {}) {
           }
         };
         visit(parent);
-        const plain = cells.slice(0, ${maxCells}).map((cell) => ({
+        const ids = ${JSON.stringify(args.cell_ids ?? null)};
+        const selected = ids ? cells.filter(cell => ids.includes(cell.id)) : cells;
+        const stroke = (cell) => {
+          const s = graph.getCellStyle(cell);
+          const shape = graph.view.getState(cell)?.shape;
+          return { stroke_width: Number(s.strokeWidth ?? shape?.strokewidth ?? 1), unit: 'canvas',
+            stroke_color: shape?.stroke ?? s.strokeColor ?? 'none', dashed: Number(s.dashed || 0) === 1,
+            dash_pattern: Number(s.dashed || 0) === 1 ? (s.dashPattern || '3 3') : null,
+            ...cell.edge && { start_arrow: s.startArrow || 'none', end_arrow: s.endArrow || 'none',
+              start_arrow_size: Number(s.startSize ?? mxConstants.DEFAULT_MARKERSIZE), end_arrow_size: Number(s.endSize ?? mxConstants.DEFAULT_MARKERSIZE),
+              start_arrow_filled: Number(s.startFill ?? 1) !== 0, end_arrow_filled: Number(s.endFill ?? 1) !== 0 } };
+        };
+        const plain = selected.slice(0, ${maxCells}).map((cell) => ({
+          ...${Boolean(args.include_line_styles)} && { line_style: stroke(cell) },
           id: cell.id,
           type: cell.vertex ? 'vertex' : cell.edge ? 'edge' : 'cell',
           parent_id: cell.parent?.id,
@@ -2288,7 +2421,7 @@ async function handleTool(name, args = {}) {
           },
           child_count: cell.getChildCount?.() || 0,
         }));
-        return { cells: plain, total: cells.length, truncated: cells.length > ${maxCells}, zoom_percent: Math.round(graph.view.scale * 100) };
+        return { cells: plain, total: selected.length, truncated: selected.length > ${maxCells}, zoom_percent: Math.round(graph.view.scale * 100) };
       `);
       return { value };
     }
@@ -2297,21 +2430,24 @@ async function handleTool(name, args = {}) {
     case "drawio_live_save_snapshot": {
       const output = path.resolve(args.output_path);
       if (path.extname(output).toLowerCase() !== ".drawio") throw new Error("output_path must end with .drawio");
+      let existingOutput;
       try {
-        await fs.access(output);
+        existingOutput = await fs.realpath(output);
         if (!args.overwrite) throw new Error(`Output exists; pass overwrite=true: ${output}`);
       } catch (error) {
         if (error.code !== "ENOENT") throw error;
       }
-      const modelXml = await graphEval(`
-        const codec = new mxCodec();
-        const node = codec.encode(graph.getModel());
-        return mxUtils.getXml(node);
-      `);
-      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<mxfile host="Electron" modified="${new Date().toISOString()}" version="30.3.6">\n  <diagram id="live-page" name="${xmlEscape(args.page_name || "Live drawing")}">\n${modelXml}\n  </diagram>\n</mxfile>\n`;
+      await ensureConnected();
+      await recoverGraphReference();
+      const snapshot = await withEditor(callCdp, snapshotData, [args.page_name || "", args.current_page_only === true]);
+      if (args.current_page_only && snapshot.documentPages > 1 && existingOutput && snapshot.sourcePath &&
+          existingOutput === await fs.realpath(snapshot.sourcePath)) {
+        throw new Error("Choose a separate output file for a single-page export of an open multi-page document.");
+      }
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\n${snapshot.xml}\n`;
       await fs.mkdir(path.dirname(output), { recursive: true });
       await atomicWrite(output, xml, args.overwrite);
-      return { value: { output_path: output, bytes: Buffer.byteLength(xml), saved_from_visible_session: true } };
+      return { value: { output_path: output, bytes: Buffer.byteLength(xml), pages: snapshot.pages, saved_from_visible_session: true } };
     }
     case "drawio_live_close_session": {
       if (args.confirm !== true) throw new Error("confirm=true is required to close a draw.io session.");

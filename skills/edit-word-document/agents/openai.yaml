@@ -1,0 +1,4 @@
+interface:
+  display_name: "Edit Word or WPS Writer"
+  short_description: "Edit DOCX paragraphs, styles and table cells in a new copy"
+  default_prompt: "Use $edit-word-document to update the specified paragraphs and table cells, preserve their formatting, and save a new DOCX."

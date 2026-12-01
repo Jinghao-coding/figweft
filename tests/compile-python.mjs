@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const bridge = path.join(root, "scripts", "powerpoint-mac-bridge.py");
+const modules = ["powerpoint-mac-bridge.py", "word_document.py", "wps_preview.py", "measure_stroke.py"].map((name) => path.join(root, "scripts", name));
 
 const candidates = [
   { executable: process.env.FIGWEFT_PYTHON, args: [] },
@@ -30,7 +30,7 @@ const candidates = [
 const failures = [];
 for (const candidate of candidates) {
   try {
-    await execFileAsync(candidate.executable, [...candidate.args, "-m", "py_compile", bridge], {
+    await execFileAsync(candidate.executable, [...candidate.args, "-m", "py_compile", ...modules], {
       cwd: root,
       maxBuffer: 1024 * 1024,
     });
