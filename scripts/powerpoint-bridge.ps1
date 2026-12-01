@@ -796,9 +796,9 @@ function Invoke-Inspect {
                     line_width = [double]$line.Weight
                     unit = "pt"
                     line_color = ("#{0:X2}{1:X2}{2:X2}" -f ($rgb -band 255),(($rgb -shr 8) -band 255),(($rgb -shr 16) -band 255))
-                    line_dash = if ($dash -ge 1 -and $dash -le $dashNames.Count) { $dashNames[$dash - 1] }
-                    start_arrow = if ($start -ge 1 -and $start -le $arrowNames.Count) { $arrowNames[$start - 1] }
-                    end_arrow = if ($end -ge 1 -and $end -le $arrowNames.Count) { $arrowNames[$end - 1] }
+                    line_dash = $(if ($dash -ge 1 -and $dash -le $dashNames.Count) { $dashNames[$dash - 1] })
+                    start_arrow = $(if ($start -ge 1 -and $start -le $arrowNames.Count) { $arrowNames[$start - 1] })
+                    end_arrow = $(if ($end -ge 1 -and $end -le $arrowNames.Count) { $arrowNames[$end - 1] })
                     visible = [int]$line.Visible -eq -1
                 }
                 $tipSizes = @("small", "medium", "large")
