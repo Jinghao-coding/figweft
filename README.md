@@ -31,6 +31,8 @@ codex plugin add figweft@figweft
 gemini extensions install https://github.com/Jinghao-coding/figweft
 ```
 
+若 Gemini CLI 报告 GitHub 下载地址被拦截，从[发布页](https://github.com/Jinghao-coding/figweft/releases/latest)下载 `figweft-<版本>.tar.gz`，解压到空目录，再运行 `gemini extensions install <解压目录>`。用 `gemini extensions list` 确认 FigWeft 已启用。
+
 **OpenCode 和其他 MCP 客户端**
 
 ```sh
