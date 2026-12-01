@@ -1,6 +1,6 @@
 # FigWeft changelog · 更新记录
 
-## 0.1.0 · Unreleased / 未发布
+## 0.1.0 · 2026-12-01
 
 ### English
 
