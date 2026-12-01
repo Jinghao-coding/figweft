@@ -13,7 +13,7 @@ import { drawioInstallHint, resolveDrawioExecutable } from "./drawio-path.mjs";
 import { planReconstruction, reconstructionPlanTool } from "./adaptive-planner.mjs";
 
 const SERVER_NAME = "figweft-drawio";
-const SERVER_VERSION = "2.0.1";
+const SERVER_VERSION = "0.1.0";
 const DRAWIO = resolveDrawioExecutable();
 const DEFAULT_PORT = Number(process.env.FIGWEFT_DRAWIO_PORT || process.env.DRAWIO_LIVE_PORT || 9343);
 const PROFILE_ROOT = process.env.DRAWIO_LIVE_PROFILE || path.join(os.homedir(), ".codex", "figweft", "drawio");

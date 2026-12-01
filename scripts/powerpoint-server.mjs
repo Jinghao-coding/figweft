@@ -15,7 +15,7 @@ import { planReconstruction, reconstructionPlanTool } from "./adaptive-planner.m
 
 const execFileAsync = promisify(execFile);
 const SERVER_NAME = "figweft-ppt";
-const SERVER_VERSION = "2.0.1";
+const SERVER_VERSION = "0.1.0";
 const SUPPORTED_PROTOCOLS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE_PATH = path.join(SCRIPT_DIR, "powerpoint-bridge.ps1");

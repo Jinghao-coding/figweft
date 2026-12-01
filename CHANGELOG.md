@@ -1,8 +1,10 @@
 # FigWeft changelog · 更新记录
 
-## 2.0.1 · Unreleased / 未发布
+## 0.1.0 · Unreleased / 未发布
 
 ### English
+
+FigWeft’s 0.x series starts at 0.1.0. The earlier 2.0.0 release is listed below under its original tag.
 
 - Edit one draw.io edge endpoint or bend in place. Offline edits recognize desktop object wrappers and can target a specific page when IDs repeat. Ray, SteerVTE, SmallEP and Borg passed file validation.
 - Repair one PowerPoint or WPS connector endpoint by name. On a SteerVTE working copy, the PPTX audit found three one-ended connectors. All three cleared after repair. Moving the video frame 15 pt preserved the opposite endpoint, route bends and line styling.
@@ -26,6 +28,8 @@
 The desktop regression saved both pages, checked a missing font and an installed Chinese font, and aligned two boxes around a fixed center. In WPS for Mac, the source, preview, and working copy retained their respective values after two edits. OpenCode and DeepSeek Harness connected to all three services. The current `figweft doctor` check discovered 29 live draw.io tools, 13 file tools including Word, and 37 presentation tools.
 
 ### 中文
+
+FigWeft 的 0.x 系列从 0.1.0 开始。下方按原标签保留了早期 2.0.0 的发布记录。
 
 - draw.io 可原位改接连线的一端、移动一个折点。文件编辑支持桌面版保存的包装节点，跨页重名图元可按页定位。Ray、SteerVTE、SmallEP 和 Borg 四份源图均通过文件校验。
 - PowerPoint 和 WPS 可按对象名称重接连接符的一端。对 SteerVTE 工作副本的审计找出三处单端未绑定，修复后复查均已绑定。将视频帧移动 15 pt 后，另一端、原有折点和线型均保留。

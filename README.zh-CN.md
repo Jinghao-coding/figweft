@@ -77,4 +77,15 @@ codex plugin add figweft@figweft
 
 ## 项目
 
-FigWeft 由 Jinghao-coding 独立维护，绘图引擎源自「一个地质博士」（icebird1998）的 Scientific Illustrator。[图标与字标](assets/README.md) · [来源与致谢](CREDITS.md) · [版本记录](CHANGELOG.md) · [测试与性能](PERFORMANCE.md) · [隐私说明](PRIVACY.md) · [MIT 许可证](LICENSE)
+FigWeft 由 [Jinghao-coding](https://github.com/Jinghao-coding) 独立维护。
+
+- [版本记录](CHANGELOG.md)
+- [测试与性能](PERFORMANCE.md)
+- [图标与字标](assets/README.md)
+- [隐私说明](PRIVACY.md)与 [MIT 许可证](LICENSE)
+
+## 致谢
+
+- **「一个地质博士」（icebird1998）** 创建了 Scientific Illustrator。FigWeft 的 draw.io 绘图与演示文稿编辑功能建立在其绘图引擎之上。[Scientific Illustrator 原项目](https://github.com/icebird1998/scientific-illustrator)
+- **Sivia** 启发了 FigWeft 选取参考图、预览初稿和局部修图的工作方式。[Sivia 原项目](https://github.com/exsinger-hub/Sivia)
+- **上游社区贡献者** 反馈了绘图与安装中的问题，并参与修复。[贡献者名单、问题报告与合并请求](CREDITS.md)

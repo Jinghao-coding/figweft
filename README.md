@@ -77,4 +77,15 @@ Attach your method section and figure caption, then name the output you need. Fo
 
 ## Project
 
-Jinghao-coding maintains FigWeft. The drawing engine builds on Scientific Illustrator by 一个地质博士 (icebird1998). [Logo and wordmark](assets/README.md) · [Credits](CREDITS.md) · [Release notes](CHANGELOG.md) · [Tests and benchmarks](PERFORMANCE.md) · [Privacy](PRIVACY.md) · [MIT license](LICENSE)
+FigWeft is maintained by [Jinghao-coding](https://github.com/Jinghao-coding).
+
+- [Release notes](CHANGELOG.md)
+- [Tests and benchmarks](PERFORMANCE.md)
+- [Logo and wordmark](assets/README.md)
+- [Privacy](PRIVACY.md) and [MIT license](LICENSE)
+
+## Acknowledgments
+
+- **一个地质博士 (icebird1998)** created the drawing engine that FigWeft builds on for draw.io and presentation editing. [Scientific Illustrator](https://github.com/icebird1998/scientific-illustrator)
+- **Sivia** inspired FigWeft’s workflow for choosing a reference figure, previewing a draft, and revising one region at a time. [Sivia](https://github.com/exsinger-hub/Sivia)
+- **Upstream contributors** reported drawing and installation problems and contributed fixes. [Contributor credits, issues, and pull requests](CREDITS.md)

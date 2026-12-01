@@ -1,6 +1,6 @@
 {
   "name": "figweft",
-  "version": "2.0.1",
+  "version": "0.1.0",
   "description": "Let your agent draw an original scientific diagram, edit a figure in draw.io, WPS or PowerPoint, or plot research data with Python and Jupyter.",
   "author": {
     "name": "Jinghao-coding",

@@ -16,7 +16,7 @@ import { drawioImageValue, markerProperties, markerStyle } from "./drawio-docume
 
 const execFileAsync = promisify(execFile);
 const SERVER_NAME = "figweft-file";
-const SERVER_VERSION = "2.0.1";
+const SERVER_VERSION = "0.1.0";
 const DRAWIO = resolveDrawioExecutable();
 const MAX_XML_BYTES = 12 * 1024 * 1024;
 const SUPPORTED_PROTOCOLS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
