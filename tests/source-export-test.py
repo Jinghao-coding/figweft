@@ -107,6 +107,15 @@ class SourceExportTest(unittest.TestCase):
         self.assertEqual(shapes[0].image.blob, img.read_bytes())
         self.assertEqual(shapes[1].text, "图表 A")
 
+        preview = self.call("ppt", "refresh", dict(args, preview_copy=True))
+        snapshot = Path(preview["file_path"])
+        working = Path(preview["working_path"])
+        self.assertNotEqual(snapshot, working)
+        self.assertEqual(snapshot.read_bytes(), out.read_bytes())
+        self.call("ppt", "update-shape", {"slide_index": 1, "shape_name": "Title", "text": "修订 B"})
+        self.assertEqual(Presentation(working).slides[0].shapes[1].text, "修订 B")
+        self.assertEqual(snapshot.read_bytes(), out.read_bytes())
+
 
 if __name__ == "__main__":
     unittest.main()
