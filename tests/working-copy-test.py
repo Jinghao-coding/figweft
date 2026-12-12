@@ -29,7 +29,7 @@ class WorkingCopy(unittest.TestCase):
 
     def start(self, action, **args):
         return subprocess.Popen([*CLI, "ppt", action, "--json", json.dumps(args)], env=self.env,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
 
     def read(self, proc, error=False):
         out, err = proc.communicate(timeout=60)
