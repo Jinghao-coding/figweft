@@ -125,6 +125,17 @@ Measure the middle residual arrow in the bundled WPS capture. At the stored imag
 node scripts/figweft.mjs file measure-reference-stroke --json '{"input_path":"examples/paper-figures/neurips26-steervte-wps.png","start":{"x":683,"y":235},"end":{"x":697,"y":235},"radius":6}'
 ```
 
+## Inspect and audit a saved PPTX
+
+On the OOXML backend, `ppt inspect` reports `shape_count` for top-level objects, `total_shape_count` including group members, and `truncated`. Raise `max_shapes_per_slide` or `max_slides` when either a slide or the presentation is incomplete. Use `shape_id` to disambiguate duplicate names. When both selectors are present, both must match. Table indices start at 1. For `ppt add-image` with OOXML, use a supported raster format such as PNG or JPEG. Reconstruct editable SVG elements as native shapes.
+
+The example below acknowledges just the dispatch crossing on SmallEP slide 1. The combine crossing is still checked. `max_findings` limits the returned examples, while counts and the pass decision use the full audit.
+
+```sh
+node scripts/figweft.mjs ppt launch --backend ooxml --json '{"file_path":"examples/paper-figures/paper-figures-editable.pptx","visible":false}'
+node scripts/figweft.mjs ppt audit-figure --backend ooxml --json '{"slide_index":1,"intentional_crossings":[{"shape_names":["dispatch-cross-a","dispatch-cross-b"],"reason":"Cross-rank dispatch"}]}'
+```
+
 ## Verify the installation
 
 Run `node scripts/figweft.mjs doctor` to probe the three local services. To run the project tests, use `npm test`. With draw.io Desktop installed, `node tests/drawio-live-performance-smoke.mjs --run` checks canvas changes and export in an isolated window. [Performance measurements](../PERFORMANCE.md)

@@ -15,7 +15,7 @@ import { planReconstruction, reconstructionPlanTool } from "./adaptive-planner.m
 
 const execFileAsync = promisify(execFile);
 const SERVER_NAME = "figweft-ppt";
-const SERVER_VERSION = "0.1.0";
+const SERVER_VERSION = "0.1.1";
 const SUPPORTED_PROTOCOLS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE_PATH = path.join(SCRIPT_DIR, "powerpoint-bridge.ps1");
@@ -207,6 +207,13 @@ const tools = [
         text_overflow_tolerance: { type: "number", minimum: 0, maximum: 50, default: 1.5 },
         large_raster_area_ratio: { type: "number", minimum: 0.001, maximum: 1, default: 0.08 },
         max_findings: { type: "integer", minimum: 1, maximum: 2000, default: 300 },
+        intentional_crossings: {
+          type: "array", description: "OOXML only. Explain each intentional pair of named straight connectors.",
+          items: { type: "object", required: ["shape_names", "reason"], additionalProperties: false, properties: {
+            shape_names: { type: "array", items: { type: "string" }, minItems: 2, maxItems: 2, uniqueItems: true },
+            reason: { type: "string", minLength: 1 },
+          } },
+        },
       },
       additionalProperties: false,
     },
@@ -302,7 +309,7 @@ const tools = [
   },
   {
     name: "powerpoint_add_image",
-    description: "Insert a native picture, or a picture-filled shape in Office.js. Use image_role=figure_panel for an illustration edited as a unit. Use atomic_raster with its crop declarations for element-level reconstruction.",
+    description: "Insert a native picture, or a picture-filled shape in Office.js. Use image_role=figure_panel for an illustration edited as a unit. The OOXML backend accepts raster images such as PNG and JPEG, not SVG. Use atomic_raster with its crop declarations for element-level reconstruction.",
     inputSchema: {
       type: "object",
       required: ["slide_index", "image_path", "left", "top", "width", "height"],
@@ -1013,6 +1020,12 @@ function sleep(ms) {
 
 function validateFields(tool, args) {
   const schema = tool.inputSchema;
+  for (const [key, rule] of Object.entries(schema.properties)) {
+    if (args[key] == null || rule.type !== "integer" || !["slide_index", "shape_id", "row", "column", "max_findings", "max_slides", "max_shapes_per_slide"].includes(key)) continue;
+    if (!Number.isSafeInteger(args[key]) || args[key] < rule.minimum || args[key] > (rule.maximum ?? Infinity)) {
+      throw new Error(tool.name + " requires a valid positive integer for " + key);
+    }
+  }
   const missing = (schema.required || []).filter(key => args[key] == null);
   if (missing.length) throw new Error(tool.name + " requires " + missing.join(", "));
   if (schema.anyOf && !schema.anyOf.some(option => option.required.every(key => args[key] != null))) {

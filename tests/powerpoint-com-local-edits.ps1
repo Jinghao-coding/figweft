@@ -42,6 +42,12 @@ $route = [pscustomobject]@{
     Line = [pscustomobject]@{ Weight = 2.25; DashStyle = 4; EndArrowheadStyle = 3; BeginArrowheadStyle = 1 }
 }
 $script:slide = [pscustomobject]@{ SlideIndex = 1; Shapes = @($a, $b, $c, $route) }
+try {
+    $null = Find-Shape $script:slide ([pscustomobject]@{shape_name = "A"; shape_id = 2})
+    throw "Conflicting selectors matched a shape"
+} catch {
+    if ($_.Exception.Message -notmatch 'was not found') { throw }
+}
 $result = Invoke-UpdateShape ([pscustomobject]@{slide_index = 1; shape_name = "Route"; target_name = "C"})
 if ($result.connections.target.shape_name -ne "C" -or $result.connections.target.native_site -ne 4 -or $result.connections.source.shape_id -ne 1) {
     throw "Readback did not reflect native COM connections"

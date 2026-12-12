@@ -1,5 +1,39 @@
 # FigWeft changelog · 更新记录
 
+## 0.1.1 · 2026-12-12
+
+### English
+
+FigWeft v0.1.1 fixes lost edits when several clients write to the same PPTX working copy. It also fixes cases where a short audit report could hide a serious error or fail a diagram with only a warning.
+
+**Editing in PowerPoint and WPS**
+
+- The OOXML backend saves concurrent edits in sequence. If a batch stops, the CLI reports which operations succeeded and where it stopped. Resume at the failed operation to avoid duplicating shapes.
+- When you pass both a shape name and an ID, they must identify the same object. To edit text inside a group, select the child shape. Ungrouping preserves the group’s position in the layer order. Table row and column numbers start at 1.
+- After reopening a PPTX, FigWeft remembers which images should stay intact and why. Inspection lists group members and flags truncated results. The OOXML backend lists supported image formats and suggests a PNG when you supply an SVG.
+
+**Checking figures**
+
+- In draw.io and presentation audits, `max_findings` limits the details displayed. The totals include every finding, with serious errors shown first. A single warning at a limit of one no longer fails the draw.io audit.
+- The OOXML audit checks saved lines and connectors after reopening. For an intentional crossing, pass both connector names and a reason in `intentional_crossings`. Other crossings are still checked.
+- Horizontal draw.io bar charts now put values on the horizontal axis. File edits reject zero or negative dimensions. Run `node scripts/figweft.mjs doctor` to check draw.io availability and Python dependencies.
+
+### 中文
+
+FigWeft v0.1.1 修复了多个客户端同时编辑同一份 PPTX 工作副本时可能丢失修改的问题，也修复了审图明细过短时漏报严重错误、仅有警告却判定失败的问题。
+
+**在 PowerPoint 和 WPS 中编辑**
+
+- OOXML 后端按顺序保存并发修改。批量操作中断时，命令行会列出已完成的操作和失败位置。从失败的操作继续，即可避免重复插入图形。
+- 同时指定图形名称和 ID 时，两者必须指向同一对象。要修改组合内的文字，请选中对应的子图形。取消组合后，图形保留原有的图层顺序。表格行号和列号从 1 开始。
+- 重新打开 PPTX 后，FigWeft 仍能识别哪些图片需要整体保留，并读出保留原因。检查结果会列出组合内的对象，并标明列表是否已截断。OOXML 后端会列出支持的图片格式，遇到 SVG 时提示可改用 PNG。
+
+**检查图形**
+
+- 在 draw.io 和演示文稿中，`max_findings` 只限制展示的明细条数。审图会统计全部问题，并优先展示严重错误。将上限设为 1 时，只有一条警告的 draw.io 图也能通过检查。
+- 重新打开 PPTX 后，OOXML 后端会检查文件里保存的直线和连接线。若两条连线需要交叉，可在 `intentional_crossings` 中填写两条线的名称和交叉原因。其余交叉仍会接受检查。
+- draw.io 横向条形图改用横轴表示数值。编辑文件时，宽度和高度必须大于零。运行 `node scripts/figweft.mjs doctor` 可检查 draw.io 是否可用，以及 Python 依赖是否齐全。
+
 ## 0.1.0 · 2026-12-01
 
 ### English

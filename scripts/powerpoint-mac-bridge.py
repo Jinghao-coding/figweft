@@ -13,6 +13,7 @@ keyboard are never used.
 from __future__ import annotations
 
 import base64
+from contextlib import contextmanager
 import copy
 import csv
 from difflib import SequenceMatcher
@@ -31,6 +32,7 @@ import tempfile
 import time
 import uuid
 
+import pptx_audit
 import wps_preview
 from pptx import Presentation
 from pptx.chart.data import CategoryChartData
@@ -257,9 +259,27 @@ def _state() -> dict:
     return {"path": None, "source_path": None, "metadata": {}, "owned": False, "refresh_pending": False, "last_refresh": None}
 
 
+@contextmanager
+def _session_lock():
+    """Serialize a complete bridge request across CLI processes sharing a working copy."""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    # The lock lives on a stable inode. Both platforms release it when the descriptor closes.
+    with (STATE_DIR / "session.lock").open("a+b") as lock:
+        if sys.platform == "win32":
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+
+
 def _write_state(state: dict) -> None:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
-    STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2), "utf-8")
+    staged = STATE_PATH.with_suffix(".saving.json")
+    staged.write_text(json.dumps(state, ensure_ascii=False, indent=2), "utf-8")
+    os.replace(staged, STATE_PATH)
 
 
 def _run(command: list[str], *, check: bool = True, timeout: int = 120) -> subprocess.CompletedProcess:
@@ -667,9 +687,13 @@ def _save(prs: Presentation, state: dict, path: Path, *, refresh: bool = True) -
             raise RuntimeError("A drawing batch cannot switch managed presentations.")
         _BATCH_CONTEXT["dirty"] = True
         return
-    temp_path = path.with_suffix(".saving.pptx")
-    prs.save(temp_path)
-    os.replace(temp_path, path)
+    with tempfile.NamedTemporaryFile(dir=path.parent, suffix=".saving.pptx", delete=False) as tmp:
+        temp_path = Path(tmp.name)
+    try:
+        prs.save(temp_path)
+        os.replace(temp_path, path)
+    finally:
+        temp_path.unlink(missing_ok=True)
     state["managed_file_mtime_ns"] = path.stat().st_mtime_ns
     state["refresh_pending"] = True
     _write_state(state)
@@ -694,12 +718,14 @@ def _nested_shapes(shapes):
 def _shape(slide, args: dict, include_children=False):
     wanted_name = args.get("shape_name")
     wanted_id = args.get("shape_id")
-    def matches_target(shape):
-        return ((wanted_name is not None and shape.name.lower() == str(wanted_name).lower())
-                or (wanted_id is not None and shape.shape_id == int(wanted_id)))
-    matches = [shape for shape in slide.shapes if matches_target(shape)]
-    if include_children and not matches:
-        matches = [shape for shape in _nested_shapes(slide.shapes) if matches_target(shape)]
+    if wanted_name is None and wanted_id is None:
+        raise ValueError("Provide shape_name or shape_id.")
+    candidates = _nested_shapes(slide.shapes) if include_children else slide.shapes
+    matches = [shape for shape in candidates
+               if (wanted_name is None or shape.name.casefold() == str(wanted_name).casefold())
+               and (wanted_id is None or shape.shape_id == wanted_id)]
+    if not matches and wanted_id is not None and wanted_name is not None:
+        raise ValueError("The name and id must identify the same shape.")
     if len(matches) > 1:
         raise ValueError(f"Shape target is ambiguous because the semantic name is duplicated: {wanted_name}")
     if matches:
@@ -977,7 +1003,7 @@ def _edit_frame_text(frame, text: str) -> None:
 
 def _set_text(shape, text: object, args: dict) -> None:
     if not getattr(shape, "has_text_frame", False):
-        return
+        raise ValueError(f"Shape {shape.name!r} does not support editable text. Select its text-bearing member.")
     _edit_frame_text(shape.text_frame, "" if text is None else str(text))
     _apply_text_frame(shape.text_frame, args)
 
@@ -1084,7 +1110,9 @@ def action_capabilities(args: dict) -> dict:
         },
         "host": host,
         "native_object_families": [
-            {"family": key, "powerpoint_api": value, "host_supported": True, "editable": key != "figure_audit"}
+            {"family": key, "powerpoint_api": value, "host_supported": True, "editable": key != "figure_audit",
+             **({"svg_supported": False, "supported_formats": ["png", "jpeg", "gif", "bmp", "tiff"]}
+                if key == "picture_or_svg" else {})}
             for key, value in supported.items()
         ],
         "auto_shapes": [{"plugin_name": name, "value": int(value)} for name, value in SHAPES.items()] if args.get("include_auto_shapes", True) else [],
@@ -1237,8 +1265,9 @@ def _inventory(prs: Presentation, args: dict) -> list[dict]:
                             "shape_id": int(end.get("id")), "shape_name": names.get(end.get("id")),
                             "native_site_index": int(end.get("idx")),
                         }
-                if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
-                    item["children"] = [describe(member) for member in list(shape.shapes)[:max_shapes]]
+            if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+                item["child_count"] = len(shape.shapes)
+                item["children"] = [describe(member) for member in list(shape.shapes)[:max_shapes]]
             if args.get("include_text", True) and getattr(shape, "has_text_frame", False):
                 item["text"] = shape.text
             item["is_picture"] = shape.shape_type == MSO_SHAPE_TYPE.PICTURE
@@ -1246,7 +1275,12 @@ def _inventory(prs: Presentation, args: dict) -> list[dict]:
             item["is_chart"] = bool(getattr(shape, "has_chart", False))
             return item
         shapes = [describe(shape) for shape in list(slide.shapes)[:max_shapes]]
-        result.append({"slide_index": index, "shape_count": len(slide.shapes), "shapes": shapes})
+        def returned(items):
+            return sum(1 + returned(item.get("children", [])) for item in items)
+
+        total = sum(1 for _ in _nested_shapes(slide.shapes))
+        result.append({"slide_index": index, "shape_count": len(slide.shapes), "shapes": shapes,
+                       "total_shape_count": total, "truncated": returned(shapes) < total})
     return result
 
 
@@ -1260,6 +1294,7 @@ def action_inspect(args: dict) -> dict:
         "slide_width": prs.slide_width.pt,
         "slide_height": prs.slide_height.pt,
         "slide_count": len(prs.slides),
+        "slides_truncated": len(prs.slides) > args.get("max_slides", 100),
         "slides": _inventory(prs, args),
     }
 
@@ -1386,6 +1421,8 @@ def action_add_image(args: dict) -> dict:
     image_path = Path(args["image_path"]).expanduser().resolve()
     if not image_path.exists():
         raise FileNotFoundError(image_path)
+    if image_path.suffix.lower() == ".svg":
+        raise ValueError("The PPTX file backend cannot insert SVG directly. Export a PNG preview for figure_panel or draw native shapes.")
     index = int(args["slide_index"])
     slide = _slide(prs, index)
     _assert_shape_name_available(slide, args.get("name"))
@@ -1431,6 +1468,8 @@ def action_add_image(args: dict) -> dict:
         "source_is_tightly_cropped": bool(args.get("source_is_tightly_cropped")),
         "crop": crop_values,
     }
+    if not panel:
+        pptx_audit.declare_raster(shape, rasters[str(shape.shape_id)])
     _save(prs, state, path)
     return {**_shape_result(shape, index), "raster_declaration": rasters[str(shape.shape_id)]}
 
@@ -1863,7 +1902,11 @@ def action_update_table_cell(args: dict) -> dict:
     shape = _shape(_slide(prs, index), args)
     if not getattr(shape, "has_table", False):
         raise ValueError(f"{shape.name} is not a table")
-    row, col = int(args["row"]) - 1, int(args["column"]) - 1
+    row, col = args["row"], args["column"]
+    if (type(row) is not int or type(col) is not int or not 1 <= row <= len(shape.table.rows)
+            or not 1 <= col <= len(shape.table.columns)):
+        raise ValueError("row and column must be 1-based integers within the table bounds.")
+    row, col = row - 1, col - 1
     _style_cell(shape.table.cell(row, col), args)
     _save(prs, state, path)
     return {**_shape_result(shape, index), "row": row + 1, "column": col + 1, "text": shape.table.cell(row, col).text}
@@ -2070,7 +2113,7 @@ def action_ungroup_shape(args: dict) -> dict:
         member.width = int(round(member_width))
         member.height = int(round(member_height))
         member.rotation = float(member.rotation or 0) + group_rotation
-        slide.shapes._spTree.insert_element_before(member._element, "p:extLst")
+        group._element.addprevious(member._element)
     group._element.getparent().remove(group._element)
     _save(prs, state, path)
     return {"slide_index": index, "ungrouped": args.get("shape_name") or args.get("shape_id"), "members": names}
@@ -2254,85 +2297,44 @@ def action_delete_shape(args: dict) -> dict:
     return {"slide_index": index, "deleted": deleted}
 
 
-def _segment_intersects_rect(x1: float, y1: float, x2: float, y2: float, shape, inset: float) -> bool:
-    margin = max(0.0, inset)
-    if shape.width.pt <= 2 * margin or shape.height.pt <= 2 * margin:
-        margin = 0.0
-    left, right = shape.left.pt + margin, shape.left.pt + shape.width.pt - margin
-    top, bottom = shape.top.pt + margin, shape.top.pt + shape.height.pt - margin
-    if (left < x1 < right and top < y1 < bottom) or (left < x2 < right and top < y2 < bottom):
-        return True
-    dx, dy = x2 - x1, y2 - y1
-    p = (-dx, dx, -dy, dy)
-    q = (x1 - left, right - x1, y1 - top, bottom - y1)
-    minimum, maximum = 0.0, 1.0
-    for direction, distance in zip(p, q):
-        if abs(direction) < 1e-9:
-            if distance < 0:
-                return False
-            continue
-        ratio = distance / direction
-        if direction < 0:
-            minimum = max(minimum, ratio)
-        else:
-            maximum = min(maximum, ratio)
-        if minimum > maximum:
-            return False
-    return maximum - minimum > 1e-6
-
-
-def _strict_segment_crossing(first: tuple[float, float, float, float], second: tuple[float, float, float, float], clearance: float) -> tuple[float, float] | None:
-    ax1, ay1, ax2, ay2 = first
-    bx1, by1, bx2, by2 = second
-    adx, ady, bdx, bdy = ax2 - ax1, ay2 - ay1, bx2 - bx1, by2 - by1
-    denominator = adx * bdy - ady * bdx
-    if abs(denominator) < 1e-9:
-        return None
-    cx, cy = bx1 - ax1, by1 - ay1
-    a_ratio = (cx * bdy - cy * bdx) / denominator
-    b_ratio = (cx * ady - cy * adx) / denominator
-    if not 1e-6 < a_ratio < 1 - 1e-6 or not 1e-6 < b_ratio < 1 - 1e-6:
-        return None
-    a_length, b_length = math.hypot(adx, ady), math.hypot(bdx, bdy)
-    endpoint_distance = min(a_ratio * a_length, (1 - a_ratio) * a_length, b_ratio * b_length, (1 - b_ratio) * b_length)
-    if endpoint_distance <= clearance:
-        return None
-    return ax1 + a_ratio * adx, ay1 + a_ratio * ady
-
-
-def _is_route_obstacle(shape, slide_area: float) -> bool:
-    if shape.shape_type == MSO_SHAPE_TYPE.LINE or shape.width.pt <= 2 or shape.height.pt <= 2:
-        return False
-    name_tokens = shape.name.lower().replace("-", "_").split("_")
-    if any(token in {"panel", "background", "bg", "container", "region", "frame"} for token in name_tokens):
-        return False
-    return (shape.width * shape.height) / slide_area < 0.18
-
-
 def action_audit_figure(args: dict) -> dict:
     state, path, prs = _load(False)
     index = int(args["slide_index"])
     slide = _slide(prs, index)
-    findings = []
-    max_findings = int(args.get("max_findings", 300))
+    findings = pptx_audit.Findings(int(args.get("max_findings", 300)))
+    allowed = {}
+    observed = []
+    for declaration in args.get("intentional_crossings", []):
+        names = declaration.get("shape_names")
+        reason = declaration.get("reason")
+        if not (isinstance(names, list) and len(names) == 2 and all(isinstance(n, str) and n for n in names)
+                and isinstance(reason, str) and reason.strip()):
+            raise ValueError("Each intentional crossing needs two shape_names and a reason.")
+        pair = [_shape(slide, {"shape_name": n}, include_children=True) for n in names]
+        key = frozenset(s.shape_id for s in pair)
+        if len(key) != 2 or not all(pptx_audit.straight(s) for s in pair):
+            raise ValueError("Select two distinct straight connectors for an intentional crossing.")
+        allowed[key] = {"shape_names": [s.name for s in pair], "reason": reason.strip()}
     alignment_tolerance = float(args.get("alignment_tolerance", 0.75))
     endpoint_clearance = float(args.get("endpoint_clearance", 1.5))
     slide_area = max(1, prs.slide_width * prs.slide_height)
     metadata = _slide_metadata(state, slide)
     raster_meta = metadata.get("rasters", {})
-    shapes_by_id = {shape.shape_id: shape for shape in slide.shapes}
+    native_shapes = {shape.shape_id: shape for shape in _nested_shapes(slide.shapes)}
+    boxes = {key: pptx_audit.slide_bounds(shape, _group_space) for key, shape in native_shapes.items()}
     name_counts: dict[str, int] = {}
-    for shape in slide.shapes:
+    for shape in native_shapes.values():
+        box = boxes[shape.shape_id]
         name_counts[shape.name.lower()] = name_counts.get(shape.name.lower(), 0) + 1
-        if (shape.width <= 0 or shape.height <= 0) and shape.shape_type != MSO_SHAPE_TYPE.LINE:
+        if (box.width <= 0 or box.height <= 0) and shape.shape_type != MSO_SHAPE_TYPE.LINE:
             findings.append({"severity": "hard", "category": "geometry", "shape_name": shape.name, "message": "Shape has non-positive dimensions."})
-        if shape.left.pt < -alignment_tolerance or shape.top.pt < -alignment_tolerance or shape.left.pt + shape.width.pt > prs.slide_width.pt + alignment_tolerance or shape.top.pt + shape.height.pt > prs.slide_height.pt + alignment_tolerance:
+        if box.left.pt < -alignment_tolerance or box.top.pt < -alignment_tolerance or box.left.pt + box.width.pt > prs.slide_width.pt + alignment_tolerance or box.top.pt + box.height.pt > prs.slide_height.pt + alignment_tolerance:
             findings.append({"severity": "hard", "category": "bounds", "shape_name": shape.name, "message": "Shape extends beyond slide bounds."})
         if shape.shape_type == MSO_SHAPE_TYPE.PICTURE:
             if shape._element.nvPicPr.cNvPr.get("title", "").startswith("FigWeft panel: "):
                 continue
-            ratio = (shape.width * shape.height) / slide_area
-            declaration = raster_meta.get(str(shape.shape_id))
+            ratio = (box.width * box.height) / slide_area
+            declaration = pptx_audit.raster_declaration(shape) or raster_meta.get(str(shape.shape_id))
             if declaration is None:
                 findings.append({"severity": "hard", "category": "raster_editability", "shape_name": shape.name, "message": "Picture has no atomic-raster declaration."})
             else:
@@ -2355,28 +2357,30 @@ def action_audit_figure(args: dict) -> dict:
                     if run.font.size:
                         font_size = run.font.size.pt
                         break
-            approx_capacity = max(1, (shape.width.pt / max(font_size * 0.55, 1)) * (shape.height.pt / max(font_size * 1.25, 1)))
+            approx_capacity = max(1, (box.width.pt / max(font_size * 0.55, 1)) * (box.height.pt / max(font_size * 1.25, 1)))
             if len(shape.text) > approx_capacity * 1.3:
                 findings.append({"severity": "warning", "category": "text_fit", "shape_name": shape.name, "message": "Text may overflow; verify the rendered slide."})
-        if len(findings) >= max_findings:
-            break
 
     for name, count in name_counts.items():
-        if count > 1 and len(findings) < max_findings:
+        if count > 1:
             findings.append({"severity": "hard", "category": "duplicate_name", "shape_name": name, "message": f"Semantic shape name occurs {count} times."})
 
-    obstacles = [shape for shape in slide.shapes if _is_route_obstacle(shape, slide_area)]
+    obstacles = [box for box in boxes.values() if pptx_audit._is_route_obstacle(box, slide_area)]
     straight_segments = []
-    for shape_id, line_info in metadata.get("lines", {}).items():
-        if int(shape_id) not in shapes_by_id:
+    theme_lines = _theme_lines(slide)
+    for shape in native_shapes.values():
+        if not pptx_audit.straight(shape):
             continue
-        shape = shapes_by_id[int(shape_id)]
+        props = shape._element.nvCxnSpPr.cNvCxnSpPr
+        if _expected_terminals(props) or any(props.find(qn(tag)) is not None for tag in ("a:stCxn", "a:endCxn")):
+            continue
+        line_info = _line_style(shape, theme_lines) or {}
         segment = _connector_endpoints(shape)
         straight_segments.append({"shape": shape, "segment": segment, "endpoints": set()})
         for obstacle in obstacles:
             if obstacle.shape_id == shape.shape_id:
                 continue
-            if _segment_intersects_rect(*segment, obstacle, endpoint_clearance) and len(findings) < max_findings:
+            if pptx_audit._segment_intersects_rect(*segment, obstacle, endpoint_clearance):
                 findings.append({"severity": "hard", "category": "connector_path_through_object", "shape_name": shape.name, "message": f"Straight line passes through unrelated object '{obstacle.name}'."})
         for label, x, y, arrow in (
             ("start", segment[0], segment[1], line_info.get("start_arrow", "none")),
@@ -2388,13 +2392,11 @@ def action_audit_figure(args: dict) -> dict:
                 if obstacle.shape_id == shape.shape_id:
                     continue
                 if obstacle.left.pt + endpoint_clearance < x < obstacle.left.pt + obstacle.width.pt - endpoint_clearance and obstacle.top.pt + endpoint_clearance < y < obstacle.top.pt + obstacle.height.pt - endpoint_clearance:
-                    if len(findings) < max_findings:
-                        findings.append({"severity": "hard", "category": "arrowhead_intrusion", "shape_name": shape.name, "message": f"{label} arrowhead lies inside '{obstacle.name}'."})
+                    findings.append({"severity": "hard", "category": "arrowhead_intrusion", "shape_name": shape.name, "message": f"{label} arrowhead lies inside '{obstacle.name}'."})
                     break
 
     # External files have no FigWeft session metadata. Read connection references
     # from the actual shape tree, including descendants of groups.
-    native_shapes = {shape.shape_id: shape for shape in _nested_shapes(slide.shapes)}
     for connector in native_shapes.values():
         if connector._element.tag != qn("p:cxnSp"):
             continue
@@ -2411,53 +2413,57 @@ def action_audit_figure(args: dict) -> dict:
                 if expected is None or (endpoint.shape_id == expected and
                         (side + "_site" not in connector_info or ref.get("idx") == str(_native_site(endpoint, connector_info[side + "_site"])))):
                     continue
-            if len(findings) < max_findings:
-                uncertain = ref is None and expected is None and side not in expected_sides
-                findings.append({
-                    "severity": "warning" if uncertain else "hard",
-                    "category": "connector_unbound_endpoint" if uncertain else "connector_detached",
-                    "shape_name": connector.name, "endpoint": side,
-                    "message": (f"{side} endpoint is free. Check whether this is an intentional callout."
-                                if uncertain else f"{side} endpoint references a missing or unexpected shape or site."),
-                })
-        if connector_info.get("connector_type") != "straight" or source_ref is None or target_ref is None:
+            uncertain = ref is None and expected is None and side not in expected_sides
+            findings.append({
+                "severity": "warning" if uncertain else "hard",
+                "category": "connector_unbound_endpoint" if uncertain else "connector_detached",
+                "shape_name": connector.name, "endpoint": side,
+                "message": (f"{side} endpoint is free. Check whether this is an intentional callout."
+                            if uncertain else f"{side} endpoint references a missing or unexpected shape or site."),
+            })
+        if not pptx_audit.straight(connector) or source_ref is None or target_ref is None:
             continue
         source = native_shapes.get(int(source_ref.get("id")))
         target = native_shapes.get(int(target_ref.get("id")))
         if source is None or target is None:
             continue
         segment = _connector_endpoints(connector)
-        endpoint_names = {source.name.lower(), target.name.lower()}
-        straight_segments.append({"shape": connector, "segment": segment, "endpoints": endpoint_names})
+        endpoint_ids = {source.shape_id, target.shape_id}
+        for end in (source, target):
+            if end.shape_type == MSO_SHAPE_TYPE.GROUP:
+                endpoint_ids.update(child.shape_id for child in _nested_shapes(end.shapes))
+        straight_segments.append({"shape": connector, "segment": segment, "endpoints": endpoint_ids})
         for obstacle in obstacles:
-            if obstacle.shape_id in {connector.shape_id, source.shape_id, target.shape_id}:
+            if obstacle.shape_id in endpoint_ids:
                 continue
-            if _segment_intersects_rect(*segment, obstacle, endpoint_clearance) and len(findings) < max_findings:
+            if pptx_audit._segment_intersects_rect(*segment, obstacle, endpoint_clearance):
                 findings.append({"severity": "hard", "category": "connector_path_through_object", "shape_name": connector.name, "message": f"Straight connector passes through unrelated object '{obstacle.name}'."})
 
     for first_index, first in enumerate(straight_segments):
         for second in straight_segments[first_index + 1:]:
             if first["endpoints"].intersection(second["endpoints"]):
                 continue
-            crossing = _strict_segment_crossing(first["segment"], second["segment"], endpoint_clearance)
-            if crossing is not None and len(findings) < max_findings:
+            crossing = pptx_audit._strict_segment_crossing(first["segment"], second["segment"], endpoint_clearance)
+            if crossing is not None:
+                key = frozenset((first["shape"].shape_id, second["shape"].shape_id))
+                if key in allowed:
+                    observed.append(allowed[key])
+                    continue
                 findings.append({
                     "severity": "hard",
                     "category": "connector_crossing",
                     "shape_name": first["shape"].name,
                     "message": f"Route crosses '{second['shape'].name}' near ({crossing[0]:.2f}, {crossing[1]:.2f}).",
                 })
-    hard_count = sum(1 for item in findings if item["severity"] == "hard")
     return {
         "slide_index": index,
         "path": str(path),
         "backend": "python-pptx-ooxml+application-reload",
         "host_application": state.get("host_application", "auto"),
         "shape_count": len(slide.shapes),
-        "findings": findings,
-        "hard_failure_count": hard_count,
-        "warning_count": len(findings) - hard_count,
-        "passed_deterministic_gate": hard_count == 0,
+        "total_shape_count": len(native_shapes),
+        "intentional_crossings": observed,
+        **findings.report(),
         "renderer_review_required": True,
     }
 
@@ -2797,7 +2803,8 @@ def main() -> None:
     arguments = payload.get("arguments") or {}
     if action not in ACTIONS:
         raise ValueError(f"Unsupported macOS PowerPoint action: {action}")
-    result = ACTIONS[action](arguments)
+    with _session_lock():
+        result = ACTIONS[action](arguments)
     sys.stdout.write(json.dumps(result, ensure_ascii=False))
 
 

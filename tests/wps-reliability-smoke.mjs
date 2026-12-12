@@ -68,7 +68,7 @@ function rpcClient(child) {
 }
 
 const python = await findPython();
-for (const suite of ["wps-bridge-unit.py", "wps-preview-unit.py"]) {
+for (const suite of ["wps-bridge-unit.py", "wps-preview-unit.py", "working-copy-test.py"]) {
   await execFileAsync(python, [path.join(root, "tests", suite)], { cwd: root, maxBuffer: 10 * 1024 * 1024 });
 }
 

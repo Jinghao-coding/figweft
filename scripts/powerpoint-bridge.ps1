@@ -329,12 +329,10 @@ function Find-Shape {
     $shapeId = Get-Argument $Arguments "shape_id"
     $matches = @()
     foreach ($shape in @($Slide.Shapes)) {
-        if ($null -ne $shapeName -and $shape.Name -ieq [string]$shapeName) {
-            $matches += $shape
-        }
-        elseif ($null -ne $shapeId -and [int]$shape.Id -eq [int]$shapeId) {
-            $matches += $shape
-        }
+        if ($null -eq $shapeName -and $null -eq $shapeId) { break }
+        if ($null -ne $shapeName -and $shape.Name -ine [string]$shapeName) { continue }
+        if ($null -ne $shapeId -and [int]$shape.Id -ne [int]$shapeId) { continue }
+        $matches += $shape
     }
     if ($matches.Count -gt 1) { throw "Shape target is ambiguous because semantic name '$shapeName' occurs $($matches.Count) times on slide $($Slide.SlideIndex)." }
     if ($matches.Count -eq 1) { return $matches[0] }
@@ -851,7 +849,6 @@ function Invoke-AuditFigure {
     $findings = New-Object System.Collections.ArrayList
     $addFinding = {
         param([string]$Category, [string]$Severity, [object[]]$Objects, [string]$Evidence, [string]$Correction, [string]$Acceptance)
-        if ($findings.Count -ge $maxFindings) { return }
         $null = $findings.Add([pscustomobject][ordered]@{
             category = $Category
             severity = $Severity
@@ -1085,7 +1082,7 @@ function Invoke-AuditFigure {
 
     $hardFailures = @($findings | Where-Object { $_.severity -eq "hard" })
     $warnings = @($findings | Where-Object { $_.severity -eq "warning" })
-    $findingsTruncated = $findings.Count -ge $maxFindings
+    $findingsTruncated = $findings.Count -gt $maxFindings
     return [ordered]@{
         backend = "powerpoint"
         slide_index = $slideIndex
@@ -1099,8 +1096,8 @@ function Invoke-AuditFigure {
         hard_failure_count = $hardFailures.Count
         warning_count = $warnings.Count
         findings_truncated = $findingsTruncated
-        passed = $hardFailures.Count -eq 0 -and -not $findingsTruncated
-        findings = @($findings)
+        passed = $hardFailures.Count -eq 0
+        findings = @(($hardFailures + $warnings) | Select-Object -First $maxFindings)
         reviewer_contract = "Every hard finding must be converted by the Corrector into named geometry or decomposition operations, executed by the Drawer, rerendered, and audited again."
     }
 }

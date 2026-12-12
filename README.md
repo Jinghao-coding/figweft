@@ -2,7 +2,7 @@
 
 **Let your AI agent draw scientific figures.** Start with a description and get an editable SVG, draw in **draw.io, WPS Presentation or PowerPoint**, or plot experimental data with **Python and Jupyter**.
 
-**English** · [简体中文](README.zh-CN.md)　|　[Try a figure](#try-a-figure) · [Paper gallery](#paper-figures) · [Install](#install) · [User guide](docs/guide.md)
+**English** · [简体中文](README.zh-CN.md)　|　[Try a figure](#try-a-figure) · [Paper gallery](#paper-figures) · [Install](#install) · [User guide](docs/guide.md) · [Release notes](CHANGELOG.md)
 
 [![FigWeft beside its editable reconstruction of the SteerVTE architecture. Five scene images sit among the model blocks and conditioning paths.](examples/readme/figweft-cover.png)](examples/paper-figures/neurips26-steervte.png)
 
@@ -79,7 +79,7 @@ Attach your method section and figure caption, then name the output you need. Fo
 
 FigWeft is maintained by [Jinghao-coding](https://github.com/Jinghao-coding).
 
-- [Release notes](CHANGELOG.md)
+- When changing the version, describe user-facing changes and how to use them in [CHANGELOG.md](CHANGELOG.md), first in English and then in Chinese. Run `node --run release-notes` to print the current version’s GitHub Release text.
 - [Tests and benchmarks](PERFORMANCE.md)
 - [Logo and wordmark](assets/README.md)
 - [Privacy](PRIVACY.md) and [MIT license](LICENSE)

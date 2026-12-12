@@ -13,7 +13,7 @@ import { drawioInstallHint, resolveDrawioExecutable } from "./drawio-path.mjs";
 import { planReconstruction, reconstructionPlanTool } from "./adaptive-planner.mjs";
 
 const SERVER_NAME = "figweft-drawio";
-const SERVER_VERSION = "0.1.0";
+const SERVER_VERSION = "0.1.1";
 const DRAWIO = resolveDrawioExecutable();
 const DEFAULT_PORT = Number(process.env.FIGWEFT_DRAWIO_PORT || process.env.DRAWIO_LIVE_PORT || 9343);
 const PROFILE_ROOT = process.env.DRAWIO_LIVE_PROFILE || path.join(os.homedir(), ".codex", "figweft", "drawio");
@@ -1400,7 +1400,12 @@ function buildChartPlan(args) {
   const palette = args.palette?.length ? args.palette : ["#4E79A7", "#E15759", "#59A14F", "#F28E2B", "#B07AA1", "#76B7B2", "#EDC948"];
   const titleHeight = args.title ? 32 : 8;
   const legendWidth = args.show_legend === false ? 10 : Math.min(140, Math.max(90, args.width * 0.2));
-  const margins = { left: 62, right: legendWidth, top: titleHeight + 12, bottom: 58 };
+  const horizontal = args.chart_type === "bar_clustered";
+  const verticalTitle = horizontal ? args.category_axis_title : args.value_axis_title;
+  const bottomTitle = horizontal ? args.value_axis_title : args.category_axis_title;
+  const labelStart = verticalTitle ? 26 : 0;
+  const labelWidth = horizontal ? Math.max(54, ...categories.map(c => c.length * 7)) : 54;
+  const margins = { left: labelStart + labelWidth + 8, right: legendWidth + (horizontal ? 22 : 0), top: titleHeight + 12, bottom: 58 };
   const plot = { x: margins.left, y: margins.top, width: Math.max(80, args.width - margins.left - margins.right), height: Math.max(60, args.height - margins.top - margins.bottom) };
   const values = series.flatMap((item) => item.values);
   let minimum = Math.min(0, ...values);
@@ -1418,12 +1423,19 @@ function buildChartPlan(args) {
   if (args.title) addVertex(`${args.id}-title`, args.title, 0, 0, args.width, titleHeight, `${textStyle}fontSize=16;fontStyle=1;`);
   for (let tick = 0; tick <= 4; tick += 1) {
     const value = minimum + (range * tick) / 4;
-    const y = yFor(value);
-    addLineRect(`${args.id}-grid-${tick}`, plot.x, y, plot.width, 1, tick === 0 && minimum === 0 ? "#4B5563" : "#D1D5DB");
-    addVertex(`${args.id}-value-label-${tick}`, Number(value.toPrecision(4)).toString(), 0, y - 9, plot.x - 8, 18, `${textStyle}align=right;`);
+    const tickLabel = Number(value.toPrecision(4)).toString();
+    if (horizontal) {
+      const x = xFor(value, minimum, maximum);
+      addLineRect(`${args.id}-grid-${tick}`, x, plot.y, 1, plot.height);
+      addVertex(`${args.id}-value-label-${tick}`, tickLabel, x - 30, plot.y + plot.height + 7, 60, 18, textStyle);
+    } else {
+      const y = yFor(value);
+      addLineRect(`${args.id}-grid-${tick}`, plot.x, y, plot.width, 1);
+      addVertex(`${args.id}-value-label-${tick}`, tickLabel, labelStart, y - 9, labelWidth, 18, `${textStyle}align=right;`);
+    }
   }
-  addLineRect(`${args.id}-y-axis`, plot.x, plot.y, 1.2, plot.height, "#374151");
-  addLineRect(`${args.id}-x-axis`, plot.x, yFor(0), plot.width, 1.2, "#374151");
+  addLineRect(`${args.id}-y-axis`, horizontal ? xFor(0, minimum, maximum) : plot.x, plot.y, 1.2, plot.height, "#374151");
+  addLineRect(`${args.id}-x-axis`, plot.x, horizontal ? plot.y + plot.height : yFor(0), plot.width, 1.2, "#374151");
 
   if (args.chart_type === "column_clustered") {
     const clusterWidth = plot.width / categories.length;
@@ -1441,9 +1453,9 @@ function buildChartPlan(args) {
   } else if (args.chart_type === "bar_clustered") {
     const clusterHeight = plot.height / categories.length;
     const barHeight = Math.max(2, (clusterHeight * 0.72) / series.length);
-    const xValue = (value) => plot.x + ((value - minimum) / range) * plot.width;
+    const xValue = (value) => xFor(value, minimum, maximum);
     categories.forEach((category, categoryIndex) => {
-      addVertex(`${args.id}-category-${categoryIndex + 1}`, category, 0, plot.y + categoryIndex * clusterHeight, plot.x - 8, clusterHeight, `${textStyle}align=right;`);
+      addVertex(`${args.id}-category-${categoryIndex + 1}`, category, labelStart, plot.y + categoryIndex * clusterHeight, labelWidth, clusterHeight, `${textStyle}align=right;`);
       series.forEach((item, seriesIndex) => {
         const value = item.values[categoryIndex];
         const base = xValue(0);
@@ -1481,8 +1493,8 @@ function buildChartPlan(args) {
       addVertex(`${args.id}-legend-label-${seriesIndex + 1}`, item.name, plot.x + plot.width + 34, y, legendWidth - 40, 24, `${textStyle}align=left;`);
     });
   }
-  if (args.category_axis_title) addVertex(`${args.id}-category-axis-title`, args.category_axis_title, plot.x, args.height - 24, plot.width, 20, `${textStyle}fontStyle=1;`);
-  if (args.value_axis_title) addVertex(`${args.id}-value-axis-title`, args.value_axis_title, -26, plot.y + plot.height / 2 - 12, plot.height, 24, `${textStyle}fontStyle=1;rotation=270;`);
+  if (bottomTitle) addVertex(`${args.id}-${horizontal ? "value" : "category"}-axis-title`, bottomTitle, plot.x, args.height - 24, plot.width, 20, `${textStyle}fontStyle=1;`);
+  if (verticalTitle) addVertex(`${args.id}-${horizontal ? "category" : "value"}-axis-title`, verticalTitle, 12 - plot.height / 2, plot.y + plot.height / 2 - 12, plot.height, 24, `${textStyle}fontStyle=1;rotation=270;`);
   return { vertices, edges, plot, minimum, maximum };
 }
 
@@ -1812,13 +1824,15 @@ async function fitView(zoomPercent, execution = directExecution) {
 }
 
 async function auditFigure(args = {}) {
+  const limit = args.max_findings ?? 300;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 2000) throw new Error("max_findings must be an integer from 1 to 2000.");
   const payload = JSON.stringify({
     alignment_tolerance: args.alignment_tolerance ?? 1,
     intentional_crossings: args.intentional_crossings ?? [],
     endpoint_clearance: args.endpoint_clearance ?? 2,
     text_overflow_tolerance: args.text_overflow_tolerance ?? 2,
     large_raster_area_ratio: args.large_raster_area_ratio ?? 0.08,
-    max_findings: args.max_findings ?? 300,
+    max_findings: limit,
   });
   return graphEval(`
     const a = ${payload};
@@ -1830,13 +1844,18 @@ async function auditFigure(args = {}) {
     const pageWidth = Number(graph.pageFormat?.width || 850) * Number(graph.pageScale || 1);
     const pageHeight = Number(graph.pageFormat?.height || 1100) * Number(graph.pageScale || 1);
     const pageArea = Math.max(1, pageWidth * pageHeight);
-    const findings = [];
+    const hard = [], warnings = [];
+    let hardCount = 0, warningCount = 0;
     const pairKey = ids => JSON.stringify([...ids].sort());
     const expectedCrossings = new Map(a.intentional_crossings.map(entry => [pairKey(entry.edge_ids), entry.reason]));
     const confirmedCrossings = [];
     const addFinding = (category, severity, objects, evidence, correction, acceptance) => {
-      if (findings.length >= Number(a.max_findings)) return;
-      findings.push({ category, severity, objects: Array.from(objects || []).map(String), evidence, correction, acceptance });
+      const bucket = severity === 'hard' ? hard : warnings;
+      if (severity === 'hard') hardCount++;
+      else warningCount++;
+      if (bucket.length < a.max_findings) {
+        bucket.push({ category, severity, objects: Array.from(objects || []).map(String), evidence, correction, acceptance });
+      }
     };
     const allCells = [];
     const visit = (parent) => {
@@ -2081,9 +2100,7 @@ async function auditFigure(args = {}) {
       }
     }
 
-    const hardFailures = findings.filter((finding) => finding.severity === 'hard');
-    const warnings = findings.filter((finding) => finding.severity === 'warning');
-    const findingsTruncated = findings.length >= Number(a.max_findings);
+    const findings = hard.concat(warnings).slice(0, a.max_findings);
     const pictures = vertices.filter(isPicture);
     return {
       backend: 'drawio',
@@ -2091,10 +2108,10 @@ async function auditFigure(args = {}) {
       object_counts: { total: allCells.length, vertices: vertices.length, edges: edges.length, pictures: pictures.length, native_or_composite: allCells.length - pictures.length },
       intentional_crossings: confirmedCrossings,
       picture_audit: pictureAudits,
-      hard_failure_count: hardFailures.length,
-      warning_count: warnings.length,
-      findings_truncated: findingsTruncated,
-      passed: hardFailures.length === 0 && !findingsTruncated,
+      hard_failure_count: hardCount,
+      warning_count: warningCount,
+      findings_truncated: hardCount + warningCount > a.max_findings,
+      passed: hardCount === 0,
       findings,
       reviewer_contract: 'Every hard finding must be converted by the Corrector into named geometry, routing, text-fit, or decomposition operations, executed by the Drawer, rerendered, and audited again.',
     };

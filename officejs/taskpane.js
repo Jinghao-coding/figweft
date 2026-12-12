@@ -249,7 +249,8 @@
     await context.sync();
     const byName = args.shape_name !== undefined ? String(args.shape_name) : null;
     const byId = args.shape_id !== undefined ? String(args.shape_id) : null;
-    const matches = shapes.items.filter((item) => (byName !== null && item.name === byName) || (byId !== null && String(item.id) === byId));
+    if (byName === null && byId === null) throw new Error("Provide shape_name or shape_id.");
+    const matches = shapes.items.filter((item) => (byName === null || item.name === byName) && (byId === null || String(item.id) === byId));
     if (matches.length === 0) throw new Error(`Shape not found on slide ${args.slide_index}: ${byName || byId}`);
     if (matches.length > 1) throw new Error(`Shape target is ambiguous on slide ${args.slide_index}: ${byName || byId}. Rename duplicate semantic objects before editing.`);
     const shape = matches[0];
@@ -392,6 +393,7 @@
           slide_index: slideIndex + 1,
           slide_id: slide.id,
           shape_count: slide.shapes.items.length,
+          truncated: shapes.length < slide.shapes.items.length,
           shapes: shapes.map((shape) => ({
             shape_id: shape.id,
             shape_name: shape.name,
@@ -416,12 +418,13 @@
         slide_width: supports("1.10") ? presentation.pageSetup.slideWidth : null,
         slide_height: supports("1.10") ? presentation.pageSetup.slideHeight : null,
         slides: inventories,
+        slides_truncated: maxSlides < slides.items.length,
       };
     });
   }
 
   async function auditAction(args) {
-    const inventory = await inspectAction({ max_slides: args.slide_index, max_shapes_per_slide: 2000, include_text: true });
+    const inventory = await inspectAction({ max_slides: args.slide_index, max_shapes_per_slide: Number.MAX_SAFE_INTEGER, include_text: true });
     const slide = inventory.slides.find((item) => item.slide_index === Number(args.slide_index));
     if (!slide) throw new Error(`Slide not found: ${args.slide_index}`);
     const findings = [];
@@ -459,7 +462,6 @@
           const capacity = Math.max(1, (shape.width / Math.max(fontSize * 0.55, 1)) * (shape.height / Math.max(fontSize * 1.25, 1)));
           if ([...shape.text].length > capacity * 1.3) findings.push({ severity: "warning", category: "text_fit", shape_name: shape.shape_name, message: "Text may overflow; verify the rendered slide." });
         }
-        if (findings.length >= maxFindings) break;
       }
     });
     const hardCount = findings.filter((item) => item.severity === "hard").length;
@@ -468,7 +470,8 @@
       backend: "officejs-context-sync",
       host_application: "powerpoint",
       shape_count: slide.shape_count,
-      findings,
+      findings: findings.sort((a, b) => Number(b.severity === "hard") - Number(a.severity === "hard")).slice(0, maxFindings),
+      findings_truncated: findings.length > maxFindings,
       hard_failure_count: hardCount,
       warning_count: findings.length - hardCount,
       passed_deterministic_gate: hardCount === 0,

@@ -556,7 +556,7 @@ class WpsBridgeReliabilityTests(unittest.TestCase):
     def test_steervte_import_rebind_and_move_preserve_custom_bend_and_opposite_binding(self):
         def findings():
             return {(f["shape_name"], f["endpoint"]) for f in BRIDGE.action_audit_figure(
-                {"slide_index": 2, "max_findings": 200})["findings"] if f["category"].startswith("connector_")}
+                {"slide_index": 2, "max_findings": 200})["findings"] if f["category"] in ("connector_detached", "connector_unbound_endpoint")}
 
         def objects():
             _, _, prs = BRIDGE._load(False)

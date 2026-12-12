@@ -234,6 +234,51 @@ test("reconnect an edge and move one waypoint, retaining its ID, style and oppos
   assert.deepEqual(plain(edge.geometry.points), []);
 });
 
+test("horizontal bars use X ticks, a vertical zero baseline and separate category labels", async () => {
+  const h = createHarness();
+  await h.handleTool("drawio_live_add_chart", {
+    id: "bar", chart_type: "bar_clustered", categories: ["Server A", "Server B"], series: [{ name: "Delay", values: [-10, 30] }],
+    x: 0, y: 0, width: 550, height: 320, value_axis_title: "Latency (ms)", category_axis_title: "Server",
+  });
+  const cell = key => h.cells.get("bar-" + key);
+  const geom = key => cell(key).geometry;
+  assert.equal(geom("value-label-0").y, geom("value-label-4").y);
+  assert.ok(geom("value-label-0").x < geom("value-label-4").x);
+  assert.equal(geom("grid-1").x, geom("y-axis").x);
+  assert.equal(geom("grid-1").width, 1);
+  assert.equal(geom("s1-p1").width * 3, geom("s1-p2").width);
+  assert.equal(geom("s1-p1").x + geom("s1-p1").width, geom("s1-p2").x);
+  assert.ok(geom("category-2").y + geom("category-2").height < geom("value-label-0").y);
+  assert.match(cell("category-axis-title").style, /rotation=270/);
+  assert.doesNotMatch(cell("value-axis-title").style, /rotation/);
+});
+
+test("audit caps examples only, counts every finding and puts hard failures first", async () => {
+  const harness = createHarness();
+  harness.graph.view.validate = () => {};
+  harness.graph.view.getState = () => null;
+  const row = (prefix, xs, ys) => xs.map((x, i) => ({
+    type: "shape", shape: "rectangle", id: prefix + "-" + i, label: prefix, x, y: ys[i], width: 85, height: 42,
+  }));
+  const draw = operations => harness.handleTool("drawio_live_draw_sequence", { operations, screenshot_after: false });
+  const audit = async max_findings => (await harness.handleTool("drawio_live_audit_figure", { max_findings })).value;
+  await draw(row("front", [85, 215, 370], [80, 80, 80]));
+  const warning = await audit(1);
+  assert.equal(warning.warning_count, 1);
+  assert.equal(warning.findings_truncated, false);
+  assert.equal(warning.passed, true);
+  await draw(row("next", [85, 215, 345], [194, 202, 194]));
+  const limited = await audit(1);
+  assert.equal(limited.hard_failure_count, 1);
+  assert.equal(limited.warning_count, 1);
+  assert.equal(limited.findings_truncated, true);
+  assert.equal(limited.passed, false);
+  assert.deepEqual(plain(limited.findings).map(f => f.category), ["repeated-series-misalignment"]);
+  const complete = await audit(2);
+  assert.equal(complete.findings_truncated, false);
+  assert.equal(complete.findings.length, 2);
+});
+
 let failures = 0;
 for (const { name, run } of tests) {
   try { await run(); console.log(`PASS ${name}`); }

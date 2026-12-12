@@ -67,3 +67,22 @@ test("edit a UserObject by page ID, including quoted XML and ordered patches", a
   assert.match(cell.style, /rounded=0;/);
   assert.match(cell.style, /strokeWidth=3;/);
 });
+
+test("a bad geometry patch leaves the original unchanged", async (t) => {
+  const input_path = path.join(await scratch(t), "ray.drawio");
+  const xml = await readFile(path.join(root, "examples/paper-figures/osdi18-ray.drawio"), "utf8");
+  await writeFile(input_path, xml);
+  await assert.rejects(call("update-cells", { input_path, patches: [{ id: "node-a-local", width: -5 }] }), /Invalid width/);
+  assert.equal(await readFile(input_path, "utf8"), xml);
+});
+
+test("doctor reports a missing draw.io executable even when the MCP probe succeeds", async (t) => {
+  const missing = path.join(await scratch(t), "missing-drawio");
+  await assert.rejects(run(process.execPath, ["scripts/figweft.mjs", "doctor"], {
+    cwd: root, env: { ...process.env, DRAWIO_PATH: missing },
+  }), error => {
+    const report = JSON.parse(error.stdout);
+    const file = report.servers.find(s => s.group === "file");
+    return !report.ok && file.drawio_available === false && file.path === missing && !!file.error;
+  });
+});

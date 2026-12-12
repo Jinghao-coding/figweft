@@ -16,7 +16,7 @@ import { drawioImageValue, markerProperties, markerStyle } from "./drawio-docume
 
 const execFileAsync = promisify(execFile);
 const SERVER_NAME = "figweft-file";
-const SERVER_VERSION = "0.1.0";
+const SERVER_VERSION = "0.1.1";
 const DRAWIO = resolveDrawioExecutable();
 const MAX_XML_BYTES = 12 * 1024 * 1024;
 const SUPPORTED_PROTOCOLS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
@@ -494,6 +494,9 @@ function patchDiagramXml(xml, patches) {
     }
     for (const key of ["x", "y", "width", "height"]) {
       if (patch[key] === undefined) continue;
+      if (!Number.isFinite(patch[key]) || (["width", "height"].includes(key) && patch[key] <= 0)) {
+        throw new Error("Invalid " + key + " for cell '" + patch.id + "'.");
+      }
       if (!cell.geometryTag) throw new Error(`Cell '${patch.id}' has no mxGeometry to update.`);
       updateAttribute(cell.geometryTag, key, patch[key]);
     }
@@ -615,6 +618,10 @@ function inspectXml(xml) {
     if (!root1 || root1.parent !== "0") errors.push(`Page '${page.name || page.id}' requires cell id=1 parent=0.`);
     for (const cell of page.cells) {
       if (cell.id !== "0" && cell.parent && !ids.has(cell.parent)) errors.push(`Cell '${cell.id}' has missing parent '${cell.parent}'.`);
+      if (cell.geometry && ["x", "y", "width", "height"].some(key => {
+        const n = cell.geometry[key];
+        return n !== undefined && (!Number.isFinite(n) || (["width", "height"].includes(key) && n < 0));
+      })) errors.push("Cell '" + cell.id + "' has invalid geometry.");
       if (cell.vertex && !cell.geometry) errors.push(`Vertex '${cell.id}' is missing mxGeometry.`);
       if (cell.vertex && valueEmbedsImage(cell.value)) {
         errors.push(`Vertex '${cell.id}' embeds an inline HTML/SVG image. Use a separate audited image cell so the source, reason, and crop can be inspected.`);
@@ -867,7 +874,7 @@ async function createTraceDocument(args) {
 async function drawioVersion() {
   try {
     const { stdout, stderr } = await execFileAsync(DRAWIO.executable, ["--version"], { timeout: 15000, windowsHide: true });
-    return { available: true, path: DRAWIO.executable, detection: DRAWIO.source, version: `${stdout}${stderr}`.trim() || "unknown" };
+    return { available: true, path: DRAWIO.executable, detection: DRAWIO.source, version: (stdout.trim() || stderr.trim()).split("\n")[0] || "unknown" };
   } catch (error) {
     return { available: false, path: DRAWIO.executable, detection: DRAWIO.source, error: `${error.message}. ${drawioInstallHint()}` };
   }

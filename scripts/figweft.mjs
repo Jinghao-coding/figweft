@@ -6,6 +6,7 @@ import { checkFileArgs, atomicWrite } from "./file-access.mjs";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { pythonWith } from "./python-runtime.mjs";
 import { parseArgs } from "node:util";
 
 const endpoints = {
@@ -76,12 +77,21 @@ async function diagnose() {
       const reply = await client.request("tools/call", { name, arguments: {} }, 20000);
       if (reply.isError) throw new Error(reply.content?.[0]?.text || "Tool call failed.");
       const status = reply.structuredContent ?? {};
-      checks.push({ group, server: server.name, version: server.version, tools: tools.length, probe: name, ok: true,
+      checks.push({ group, server: server.name, version: server.version, tools: tools.length, probe: name,
+        ok: group !== "file" || status.available === true,
+        ...(group === "file" ? { drawio_available: status.available, path: status.path, error: status.error } : {}),
         ...(group === "ppt" ? { officejs_connected: status.connected } : {}) });
     } catch (err) { checks.push({ group, ok: false, error: err.message }); }
     finally { client.close(); }
   }
-  return { ok: checks.every(c => c.ok), servers: checks };
+  const python = {};
+  for (const [feature, dependency] of Object.entries({ pptx: "pptx", word: "lxml.etree", measurement: "PIL" })) {
+    try {
+      const { executable } = await pythonWith(dependency, dependency + " is missing.");
+      python[feature] = { available: true, executable };
+    } catch (error) { python[feature] = { available: false, error: error.message }; }
+  }
+  return { ok: checks.every(c => c.ok), servers: checks, python };
 }
 
 async function runTool(client, group, command, args, outPath) {
@@ -89,7 +99,10 @@ async function runTool(client, group, command, args, outPath) {
   const prefix = endpoints[group][1];
   const name = command.startsWith(prefix) ? command : prefix + command.replaceAll("-", "_");
   const reply = await client.request("tools/call", { name, arguments: args });
-  if (reply.isError) throw new Error(reply.structuredContent?.error || reply.content?.[0]?.text || "Tool call failed.");
+  if (reply.isError) {
+    const details = reply.structuredContent;
+    throw new Error(details?.error || reply.content?.[0]?.text || "Tool call failed.", { cause: details });
+  }
   const result = reply.structuredContent ?? reply.content?.find(item => item.type === "text")?.text;
   const image = reply.content?.find(item => item.type === "image");
   if (image && outPath) {
@@ -97,6 +110,10 @@ async function runTool(client, group, command, args, outPath) {
     await atomicWrite(output_path, Buffer.from(image.data, "base64"));
   }
   return { ok: true, tool: name, result, ...(image ? (outPath ? { image_path: outPath } : { image }) : {}) };
+}
+
+function failure(error) {
+  return { ...error.cause, ok: false, error: error.message };
 }
 
 async function main() {
@@ -155,9 +172,9 @@ async function main() {
         try {
           const item = JSON.parse(line);
           print(await runTool(client, group, item.tool, item.arguments || {}, item.output));
-        } catch (err) { print({ ok: false, error: err.message }); process.exitCode = 1; break; }
+        } catch (err) { print(failure(err)); process.exitCode = 1; break; }
       }
     } else print(await runTool(client, group, command, JSON.parse(values.json), values.output));
   } finally { client.close(); }
 }
-main().catch(error => { console.error(JSON.stringify({ ok: false, error: error.message })); process.exitCode = 1; });
+main().catch(error => { console.error(JSON.stringify(failure(error))); process.exitCode = 1; });

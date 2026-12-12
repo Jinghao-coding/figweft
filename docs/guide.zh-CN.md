@@ -125,6 +125,17 @@ node scripts/figweft.mjs word edit --json '{"input_path":"examples/word/figure-r
 node scripts/figweft.mjs file measure-reference-stroke --json '{"input_path":"examples/paper-figures/neurips26-steervte-wps.png","start":{"x":683,"y":235},"end":{"x":697,"y":235},"radius":6}'
 ```
 
+## 检查已保存的 PPTX
+
+使用 OOXML 后端时，`ppt inspect` 的 `shape_count` 统计顶层对象，`total_shape_count` 包含组内成员。若 `truncated` 或 `slides_truncated` 为真，可提高 `max_shapes_per_slide` 或 `max_slides`。同名对象可用 `shape_id` 区分，同时提供名称和 ID 时必须一致。表格行列从 1 开始编号。OOXML 的 `ppt add-image` 可插入 PNG、JPEG 等位图，SVG 中需要编辑的元素应重建为原生对象。
+
+下面的示例只确认 SmallEP 第 1 页的 dispatch 交叉，仍会检查 combine 交叉。`max_findings` 只限制返回的明细条数，审图统计和通过判定使用全部结果。
+
+```sh
+node scripts/figweft.mjs ppt launch --backend ooxml --json '{"file_path":"examples/paper-figures/paper-figures-editable.pptx","visible":false}'
+node scripts/figweft.mjs ppt audit-figure --backend ooxml --json '{"slide_index":1,"intentional_crossings":[{"shape_names":["dispatch-cross-a","dispatch-cross-b"],"reason":"Cross-rank dispatch"}]}'
+```
+
 ## 检查安装
 
 运行 `node scripts/figweft.mjs doctor` 检查三个本地服务。项目测试使用 `npm test`。装有 draw.io Desktop 时，可用 `node tests/drawio-live-performance-smoke.mjs --run` 在独立窗口检查画布修改和导出。[性能测量](../PERFORMANCE.md)

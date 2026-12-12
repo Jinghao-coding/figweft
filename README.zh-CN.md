@@ -2,7 +2,7 @@
 
 **让 AI Agent 帮你画科研图。** 给它一段描述，它能从零画出可编辑的架构图。你也可以让它在 **draw.io、WPS 演示或 PowerPoint** 里画图，或用 **Python 和 Jupyter** 把实验数据画成图表。
 
-[English](README.md) · **简体中文**　|　[试画一张图](#试画一张图) · [论文图集](#论文架构图) · [安装](#安装) · [使用指南](docs/guide.zh-CN.md)
+[English](README.md) · **简体中文**　|　[试画一张图](#试画一张图) · [论文图集](#论文架构图) · [安装](#安装) · [使用指南](docs/guide.zh-CN.md) · [发布说明](CHANGELOG.md)
 
 [![FigWeft 与 SteerVTE 架构图的可编辑重绘。五处场景图像分布在模型模块和条件输入路径之间。](examples/readme/figweft-cover.png)](examples/paper-figures/neurips26-steervte.png)
 
@@ -79,7 +79,7 @@ codex plugin add figweft@figweft
 
 FigWeft 由 [Jinghao-coding](https://github.com/Jinghao-coding) 独立维护。
 
-- [版本记录](CHANGELOG.md)
+- 更新版本时，在 [CHANGELOG.md](CHANGELOG.md) 中写明用户能看到的改动和使用方法，先写完整英文版，再写对应的中文版。运行 `node --run release-notes` 可输出当前版本的 GitHub 发布说明。
 - [测试与性能](PERFORMANCE.md)
 - [图标与字标](assets/README.md)
 - [隐私说明](PRIVACY.md)与 [MIT 许可证](LICENSE)

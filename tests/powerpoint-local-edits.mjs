@@ -7,7 +7,7 @@ import vm from "node:vm";
 
 const taskpane = await readFile(new URL("../officejs/taskpane.js", import.meta.url), "utf8");
 const testable = taskpane.replace('  reconnectButton.addEventListener(', `
-  globalThis.actions = { addConnectorAction, updateShapeAction, updateTableCellAction, exactLayoutAction, inspectAction };
+  globalThis.actions = { addConnectorAction, updateShapeAction, updateTableCellAction, exactLayoutAction, inspectAction, auditAction };
   reconnectButton.addEventListener(`);
 const load = () => {};
 
@@ -18,7 +18,7 @@ function office(minor) {
     const tags = new Map();
     const value = {
       id: String(++nextId), name, type, left: 0, top: 0, width: 20, height: 10, rotation: 0, load, ...bounds,
-      tags: { load, add: (key, value) => tags.set(key, value), get items() { return [...tags].map(([key, value]) => ({ key, value })); } },
+      tags: { load, getItemOrNullObject: key => ({ load, isNullObject: !tags.has(key), value: tags.get(key) }), add: (key, value) => tags.set(key, value), get items() { return [...tags].map(([key, value]) => ({ key, value })); } },
       lineFormat: { load }, fill: { clear() {}, setSolidColor(color) { this.foregroundColor = color; } },
       textFrame: { hasText: true, load, textRange: { text: "", font: {}, paragraphFormat: {} } },
     };
@@ -176,4 +176,24 @@ test("PowerShell COM adapter validates, preserves and rolls back single-end conn
   const fixture = fileURLToPath(new URL("./powerpoint-com-local-edits.ps1", import.meta.url));
   const result = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", fixture], { encoding: "utf8" });
   assert.equal(result.status, 0, result.stderr || result.stdout || result.error?.message);
+});
+
+test("Office.js requires a supplied shape name and ID to match the same object", async () => {
+  const env = office(10);
+  const node = env.shape("current", "GeometricShape");
+  await assert.rejects(env.actions.updateShapeAction({ slide_index: 1, shape_id: node.id, shape_name: "stale", left: 90 }), /not found/);
+  assert.equal(node.left, 0);
+});
+
+test("Office.js limits inventory and audit output without hiding a late error", async () => {
+  const env = office(10);
+  env.shape("warning", "TextBox", { left: -1 });
+  env.shape("error", "GeometricShape", { width: 0 });
+  const inventory = await env.actions.inspectAction({ max_shapes_per_slide: 1 });
+  assert.equal(inventory.slides[0].truncated, true);
+  const audit = await env.actions.auditAction({ slide_index: 1, max_findings: 1 });
+  assert.equal(audit.passed_deterministic_gate, false);
+  assert.equal(audit.findings_truncated, true);
+  assert.equal(audit.findings[0].category, "geometry");
+  assert.equal(audit.warning_count, 1);
 });
