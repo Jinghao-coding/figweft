@@ -1,5 +1,66 @@
 # FigWeft changelog · 更新记录
 
+## 0.2.0 · 2026-12-17
+
+### English
+
+**Give FigWeft a paper. Let your AI assistant decide how to draw it.**
+
+FigWeft v0.2.0 introduces a new workflow for turning research papers into scientific figures. Starting from a PDF or LaTeX source, your AI assistant can identify the key mechanism, choose a visual representation, design the layout, and decide how to use color.
+
+Different ideas call for different figures.
+
+| **Ring Attention** | **Swin Transformer** |
+| :---: | :---: |
+| [![Ring Attention · A query stays on one host while four KV blocks circulate around the ring.](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/ring-attention.png)](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/ring-attention.png) | [![Swin Transformer · One shifted window spans four of the original windows.](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/swin-transformer.png)](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/swin-transformer.png) |
+| A device ring and an execution timeline illustrate how KV blocks circulate during computation. | Spatial grids and a magnified view explain shifted-window attention. |
+| **LoRA** | **StreamingLLM** |
+| [![LoRA · Two thin trainable matrices produce an update the same size as the frozen weights.](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/lora.png)](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/lora.png) | [![StreamingLLM · The cache retains the initial tokens and maps token 9 to position 7.](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/streamingllm.png)](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/streamingllm.png) |
+| Matrix dimensions and multiplication illustrate low-rank adaptation. | Token sequences and cache mappings show how attention sinks are preserved. |
+
+[Download all four slides (PPTX)](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/figures.pptx) · [Editable draw.io and SVG files](https://github.com/Jinghao-coding/figweft/tree/v0.2.0/examples/paper-architecture/model)
+
+**What's new**
+
+- **AI-driven figure design** — Let the model choose the composition, shapes, colors, and visual relationships based on the paper.
+- **Source-grounded figures** — Trace individual regions of a figure back to supporting passages in the original paper.
+- **Layout and semantic checks** — Compare candidate layouts, identify visual issues, and check extracted connections against the source text.
+- **Reference comparison and local correction** — Highlight visual differences and adjust individual objects while preserving surrounding content.
+- **Background and parallel editing** — Work on independent PowerPoint, WPS, and draw.io files without interrupting your active workspace.
+- **Multiple export formats** — Export to SVG, draw.io, and PowerPoint.
+
+**Try it**
+
+> Read this paper and draw the mechanism that best explains its contribution. Choose the composition and colors yourself, verify the figure against the paper, and export it as a draw.io file and a PowerPoint slide.
+
+### 中文
+
+**把论文交给 FigWeft，让 AI 自己决定怎么画。**
+
+FigWeft v0.2.0 新增了从论文生成科研配图的能力。提供 PDF 或 LaTeX 源码后，大模型可以阅读论文、提炼核心机制，自主选择表达方式、图形结构、布局和配色。
+
+不同的论文，可以有不同的画法。
+
+- **[Ring Attention](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/ring-attention.png)** — 通过设备环和执行时间线，展示 KV 块在计算过程中的循环传递。
+- **[Swin Transformer](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/swin-transformer.png)** — 通过空间网格与局部放大，解释窗口平移如何建立跨窗口联系。
+- **[LoRA](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/lora.png)** — 通过矩阵形状与乘法关系，直观展示低秩适配机制。
+- **[StreamingLLM](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/streamingllm.png)** — 通过词元序列与缓存映射，展示注意力汇聚点的保留机制。
+
+[下载四页演示文稿（PPTX）](https://raw.githubusercontent.com/Jinghao-coding/figweft/v0.2.0/examples/paper-architecture/model/figures.pptx) · [获取可编辑的 draw.io 和 SVG 源图](https://github.com/Jinghao-coding/figweft/tree/v0.2.0/examples/paper-architecture/model)
+
+**本次更新**
+
+- **大模型自主绘图** — 根据论文内容自主决定构图、图元、颜色及其含义，支持多种科研图形的表达方式。
+- **论文原文追溯** — 图中各个区域可以关联论文原文，方便核对组件关系与技术细节。
+- **自动排版与语义检查** — 比较候选布局，检查文字遮挡、连线交叉和颜色对比度，并支持对照原文核查自动提取的连接关系。
+- **原图对比与局部修正** — 自动定位重绘结果与原图的差异，单独修正图形位置、填充色和线宽，保护其他区域。
+- **后台绘图与多会话隔离** — 支持多个任务独立处理 PowerPoint、WPS 和 draw.io 文件，减少绘图过程对日常工作的干扰。
+- **多格式导出** — 支持 SVG、draw.io 和 PowerPoint，可根据后续编辑需求选择输出格式。
+
+**试试看**
+
+> 阅读这篇论文，找出最能体现其创新点的核心机制，画一张适合发表在计算机系统顶会的架构图。自主决定构图、图形和配色，对照论文检查准确性，最后导出 draw.io 和 PPT。
+
 ## 0.1.1 · 2026-12-12
 
 ### English

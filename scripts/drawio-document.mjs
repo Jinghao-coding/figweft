@@ -11,7 +11,14 @@ function locateEditor() {
 
 function fileStatus() {
   const file = this.getCurrentFile();
-  return { file_path: file?.fileObject?.path || null, page: this.currentPage?.getName?.() || null, modified: file?.isModified?.() ?? null };
+  // A different unsaved tab has the same null path. Track the in-memory file
+  // object without putting an identifier into the diagram itself.
+  const ids = window.__figweftDocumentIds ??= new WeakMap();
+  const active = file || this.editor.graph;
+  if (!ids.has(active)) ids.set(active, crypto.randomUUID());
+  return { file_path: file?.fileObject?.path || null, document_id: ids.get(active),
+    page: this.currentPage?.getName?.() || null, modified: file?.isModified?.() ?? null,
+    saving: Boolean(file?.savingFile) };
 }
 
 // Runs in the same renderer as the editor. The native file object handles both

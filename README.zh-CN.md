@@ -1,12 +1,32 @@
 # FigWeft · 图纬
 
-**让 AI Agent 帮你画科研图。** 给它一段描述，它能从零画出可编辑的架构图。你也可以让它在 **draw.io、WPS 演示或 PowerPoint** 里画图，或用 **Python 和 Jupyter** 把实验数据画成图表。
+**让 AI Agent 帮你画科研图。** 给它论文 PDF、LaTeX 源码或一段描述，就能生成可编辑的架构图。你也可以让它在 **draw.io、WPS 演示或 PowerPoint** 里画图，或用 **Python 和 Jupyter** 把实验数据画成图表。
 
-[English](README.md) · **简体中文**　|　[试画一张图](#试画一张图) · [论文图集](#论文架构图) · [安装](#安装) · [使用指南](docs/guide.zh-CN.md) · [发布说明](CHANGELOG.md)
+[English](README.md) · **简体中文**　|　[论文自动绘图](#从论文到架构图与机制图) · [试画一张图](#试画一张图) · [论文重绘](#论文架构图) · [安装](#安装) · [使用指南](docs/guide.zh-CN.md) · [发布说明](CHANGELOG.md)
 
 [![FigWeft 与 SteerVTE 架构图的可编辑重绘。五处场景图像分布在模型模块和条件输入路径之间。](examples/readme/figweft-cover.png)](examples/paper-figures/neurips26-steervte.png)
 
 *SteerVTE，NeurIPS 2026。* 从参考帧出发，沿着风格编码器追踪条件信息怎样进入扩散模型。图中五处场景画面保留为图片，模块、标签和连线都可以单独编辑。[获取 draw.io 源图](examples/paper-figures/neurips26-steervte.drawio?raw=1) · [下载 PowerPoint / WPS 演示文稿](examples/paper-figures/paper-figures-editable.pptx?raw=1) · [论文图 2](https://arxiv.org/html/2606.23254v2#S3.F2)
+
+## 从论文到架构图与机制图
+
+**[v0.2.0 新增](https://github.com/Jinghao-coding/figweft/releases/tag/v0.2.0)** · 把论文 PDF 或 LaTeX 源码交给 AI 助手，让它选择最值得解释的机制，自主决定构图、配色和每种颜色的含义。FigWeft 将图中各个区域与论文段落关联起来，并在导出前检查版式。
+
+> 阅读这篇论文，找出最能体现其创新点的核心机制，画一张适合发表在计算机系统顶会的架构图。自主决定构图、图形和配色，对照论文检查准确性，最后导出 draw.io 和 PPT。
+
+下面四张图都用同一套流程生成。点击预览可看大图，打开 draw.io 或 SVG 源文件可以单独修改图中的元素。
+
+| **Ring Attention** | **Swin Transformer** |
+| :---: | :---: |
+| [![Ring Attention · 查询保留在主机上，四个 KV 块沿设备环传递。](examples/paper-architecture/model/ring-attention.png)](examples/paper-architecture/model/ring-attention.png) | [![Swin Transformer · 平移后的一个窗口覆盖原来四个窗口的局部区域。](examples/paper-architecture/model/swin-transformer.png)](examples/paper-architecture/model/swin-transformer.png) |
+| [论文图 2](https://arxiv.org/pdf/2310.01889#page=4) · [draw.io](examples/paper-architecture/model/ring-attention.drawio?raw=1) · [SVG](examples/paper-architecture/model/ring-attention.svg) | [论文图 2](https://arxiv.org/pdf/2103.14030#page=2) · [draw.io](examples/paper-architecture/model/swin-transformer.drawio?raw=1) · [SVG](examples/paper-architecture/model/swin-transformer.svg) |
+| **LoRA** | **StreamingLLM** |
+| [![LoRA · 两个可训练的窄矩阵相乘，得到与冻结权重同形的更新矩阵。](examples/paper-architecture/model/lora.png)](examples/paper-architecture/model/lora.png) | [![StreamingLLM · 缓存保留起始词元，将词元 9 映射到位置 7。](examples/paper-architecture/model/streamingllm.png)](examples/paper-architecture/model/streamingllm.png) |
+| [论文第 4.1 节](https://arxiv.org/pdf/2106.09685#page=4) · [draw.io](examples/paper-architecture/model/lora.drawio?raw=1) · [SVG](examples/paper-architecture/model/lora.svg) | [论文图 4](https://arxiv.org/pdf/2309.17453#page=5) · [draw.io](examples/paper-architecture/model/streamingllm.drawio?raw=1) · [SVG](examples/paper-architecture/model/streamingllm.svg) |
+
+[下载四页 PowerPoint / WPS 演示文稿](examples/paper-architecture/model/figures.pptx?raw=1) · [让模型自主设计](docs/guide.zh-CN.md#让模型自主设计) · [多会话后台编辑](docs/guide.zh-CN.md#多会话后台编辑)
+
+每页幻灯片保留一个矢量图对象，方便在 PowerPoint 或 WPS 中整体缩放和排版。
 
 ## 试画一张图
 
@@ -27,6 +47,8 @@
 下面是 WPS 在相同缩放下的实拍。四个箭头尖从中号变成大号，线宽保持 1.65 磅。用 WPS 或 PowerPoint 打开示例，就能选中任意一支交叉箭头继续改。[下载这页幻灯片](examples/readme/smallep-arrowheads.pptx?raw=1) · [演示文稿绘图技能](skills/edit-powerpoint-live/SKILL.md)
 
 [![左侧为 SmallEP 论文原图，中间是 WPS 重绘，右侧放大显示箭头尖随设置而变化。](examples/readme/wps-arrowheads.gif)](examples/readme/smallep-arrowheads.pptx?raw=1)
+
+把保存的页面或幻灯片与原图对比后，可以选中一个对象，自动修正它的位置、填充色或线宽，另存为可编辑副本。[原图对比与局部自动修正](docs/guide.zh-CN.md#原图对比与局部自动修正)
 
 习惯用 **draw.io** 的话，可以试试：“打开 Ray 架构图，把节点 A 里的 Local Scheduler 改为 Scheduler A，保留节点 B 和原有连线。” 可以在画布上改，也可以运行 notebook 查看修改前后的图。[Ray 源图](examples/paper-figures/osdi18-ray.drawio?raw=1) · [draw.io 技能](skills/recreate-scientific-figure-in-drawio/SKILL.md) · [Ray notebook](examples/jupyter/edit-ray.ipynb)
 
@@ -66,6 +88,17 @@ codex plugin add figweft@figweft
 要使用本地工作区版本，在仓库根目录运行 `codex plugin marketplace add .`，再运行 `codex plugin add figweft@figweft`。新开一个 Codex 对话，选择 **FigWeft**。Claude Code、OpenCode、DeepSeek Harness 和 Antigravity CLI 的接入步骤见[客户端配置](docs/guide.zh-CN.md#其他客户端)。
 
 ## 画自己的论文图
+
+把 PDF 或 `main.tex` 交给 Agent，直接说“根据系统设计画一张架构图，沿一个请求标出各模块传递的数据，列出每条箭头对应的原文位置”。Agent 会阅读方法章节，核对分散在不同段落中的关系。输出可选 SVG、draw.io 或 PPTX。
+
+Agent 通过 `paper_brief` 阅读论文，自主选择构图、颜色及其含义。FigWeft 检查设计并输出多种格式。下方命令未提供模型方案时使用本地规则。[示例源码](examples/paper-architecture/serving.tex) · [PDF 和 LaTeX 使用方法](docs/guide.zh-CN.md#从论文自动生成架构图)
+
+```sh
+node scripts/figweft.mjs paper audit examples/paper-architecture/serving.tex
+node scripts/figweft.mjs paper architecture examples/paper-architecture/serving.tex --output serving.svg
+```
+
+![自动生成的架构图中，路由器先查询缓存，只把未命中的 token 发给预填充节点。](examples/paper-architecture/serving.svg)
 
 附上方法段和图注，说明希望用什么软件画。例如，“用 draw.io 画出调度器、工作节点池和任务队列，在箭头上标明传递的消息。” 已经有图时，可以直接附源文件，指出需要修改的区域。[设计新图](skills/design-scientific-figure/SKILL.md) · [复现参考图](skills/recreate-scientific-figure/SKILL.md) · [审图](skills/audit-scientific-figure/SKILL.md) · [局部修图](skills/correct-scientific-figure/SKILL.md)
 

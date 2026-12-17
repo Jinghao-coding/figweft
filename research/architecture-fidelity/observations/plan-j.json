@@ -1,0 +1,385 @@
+{
+  "mapreduce": [
+    {
+      "source": "Map workers",
+      "target": "Master",
+      "payload": "File region locations and sizes",
+      "when": "Each map task completes",
+      "evidence": [
+        "p55",
+        "p59"
+      ]
+    },
+    {
+      "source": "Master",
+      "target": "Reduce worker",
+      "payload": "Forward region locations and sizes",
+      "when": "Reduce task in progress",
+      "evidence": [
+        "p55",
+        "p56",
+        "p59"
+      ]
+    },
+    {
+      "source": "Reduce worker",
+      "target": "Map workers",
+      "payload": "RPC to read local disk regions",
+      "when": "On location notification",
+      "evidence": [
+        "p56"
+      ]
+    },
+    {
+      "source": "Map workers",
+      "target": "Reduce worker",
+      "payload": "Intermediate key/value pairs from local disks",
+      "when": "RPC response",
+      "evidence": [
+        "p54",
+        "p55",
+        "p56"
+      ]
+    }
+  ],
+  "gfs": [
+    {
+      "source": "GFS client",
+      "target": "GFS master",
+      "payload": "File name and chunk index",
+      "when": "Initial chunk lookup",
+      "evidence": [
+        "p36"
+      ]
+    },
+    {
+      "source": "GFS master",
+      "target": "GFS client",
+      "payload": "Chunk handle and replica locations",
+      "when": "Lookup reply",
+      "evidence": [
+        "p36"
+      ]
+    },
+    {
+      "source": "GFS client",
+      "target": "GFS chunkserver",
+      "payload": "Chunk handle and byte range within chunk",
+      "when": "After choosing a replica",
+      "evidence": [
+        "p36",
+        "p31"
+      ]
+    }
+  ],
+  "ray": [
+    {
+      "source": "Driver or worker",
+      "target": "Local scheduler",
+      "payload": "Submit task locally first",
+      "when": "Task creation",
+      "evidence": [
+        "p98",
+        "p112"
+      ]
+    },
+    {
+      "source": "Local scheduler",
+      "target": "Local worker",
+      "payload": "Dispatch task",
+      "when": "Inputs ready, resources fit, queue within threshold",
+      "evidence": [
+        "p98",
+        "p117"
+      ]
+    },
+    {
+      "source": "Local scheduler",
+      "target": "Global scheduler",
+      "payload": "Forward task",
+      "when": "Queue over threshold or insufficient resources",
+      "evidence": [
+        "p98",
+        "p112"
+      ]
+    }
+  ],
+  "distserve": [
+    {
+      "source": "Controller",
+      "target": "Prefill instance",
+      "payload": "Dispatch request for prefill",
+      "when": "On arrival, shortest queue",
+      "evidence": [
+        "p107"
+      ]
+    },
+    {
+      "source": "Controller",
+      "target": "Decoding instance",
+      "payload": "Dispatch request for decoding",
+      "when": "After prefill, least loaded instance",
+      "evidence": [
+        "p107"
+      ]
+    },
+    {
+      "source": "Decoding instance",
+      "target": "Prefill instance",
+      "payload": "Request KV cache",
+      "when": "As needed for decoding",
+      "evidence": [
+        "p107"
+      ]
+    },
+    {
+      "source": "Prefill instance",
+      "target": "Decoding instance",
+      "payload": "KV cache from prefill GPU memory",
+      "when": "On decoder pull",
+      "evidence": [
+        "p107",
+        "p123"
+      ]
+    }
+  ],
+  "orca": [
+    {
+      "source": "Engine master",
+      "target": "Worker 1 controller",
+      "payload": "Current tokens and control message",
+      "when": "Batch iteration scheduled",
+      "evidence": [
+        "p165"
+      ]
+    },
+    {
+      "source": "Worker 1 controller",
+      "target": "Worker 1 GPU threads",
+      "payload": "Hand off tokens and control message",
+      "when": "On receipt",
+      "evidence": [
+        "p165"
+      ]
+    },
+    {
+      "source": "Worker 1 controller",
+      "target": "Worker 2 controller",
+      "payload": "Forward control message",
+      "when": "Without waiting for Worker 1 kernels",
+      "evidence": [
+        "p165",
+        "p166"
+      ]
+    },
+    {
+      "source": "Worker 2 controller",
+      "target": "Engine master",
+      "payload": "Return output tokens",
+      "when": "After Worker 2 GPU kernels complete",
+      "evidence": [
+        "p165"
+      ]
+    }
+  ],
+  "memcache": [
+    {
+      "source": "Web server",
+      "target": "Memcache",
+      "payload": "get k",
+      "when": "Read request",
+      "evidence": [
+        "p11",
+        "p21"
+      ]
+    },
+    {
+      "source": "Memcache",
+      "target": "Web server",
+      "payload": "Return cached value v",
+      "when": "Cache hit",
+      "evidence": [
+        "p21",
+        "p25"
+      ]
+    },
+    {
+      "source": "Web server",
+      "target": "Database",
+      "payload": "SELECT data for k",
+      "when": "Cache miss",
+      "evidence": [
+        "p16",
+        "p21"
+      ]
+    },
+    {
+      "source": "Database",
+      "target": "Web server",
+      "payload": "Return value v",
+      "when": "Database read on cache miss",
+      "evidence": [
+        "p21"
+      ]
+    },
+    {
+      "source": "Web server",
+      "target": "Memcache",
+      "payload": "set (k, v)",
+      "when": "Cache miss, after database returns v",
+      "evidence": [
+        "p17",
+        "p21"
+      ]
+    }
+  ],
+  "raft": [
+    {
+      "source": "Candidate",
+      "target": "Leader",
+      "payload": "Become leader",
+      "when": "Same-term votes from a majority of all servers",
+      "evidence": [
+        "p81"
+      ]
+    },
+    {
+      "source": "Candidate",
+      "target": "Follower",
+      "payload": "Recognize leader",
+      "when": "AppendEntries term >= candidate's current term",
+      "evidence": [
+        "p81"
+      ]
+    },
+    {
+      "source": "Candidate",
+      "target": "AppendEntries sender",
+      "payload": "Reject RPC, stay candidate",
+      "when": "AppendEntries term < current term",
+      "evidence": [
+        "p81"
+      ]
+    },
+    {
+      "source": "Candidate",
+      "target": "Other servers",
+      "payload": "Increment term and send RequestVote RPCs",
+      "when": "Timeout with no winner",
+      "evidence": [
+        "p81",
+        "p82"
+      ]
+    }
+  ],
+  "vllm": [
+    {
+      "source": "Physical block 1",
+      "target": "Physical block 3",
+      "payload": "Copy KV, drop block 1 refcount to 1",
+      "when": "A1 writes, refcount > 1",
+      "evidence": [
+        "p280"
+      ]
+    },
+    {
+      "source": "Sample A1",
+      "target": "Physical block 3",
+      "payload": "Append new KV to copy",
+      "when": "Block 1 shared (refcount > 1) on write",
+      "evidence": [
+        "p280"
+      ]
+    },
+    {
+      "source": "Sample A2",
+      "target": "Physical block 1",
+      "payload": "Append new KV in place",
+      "when": "After A1 copy, block 1 refcount = 1",
+      "evidence": [
+        "p280"
+      ]
+    }
+  ],
+  "clockwork": [
+    {
+      "source": "LOAD executor",
+      "target": "PageCache",
+      "payload": "Request pages",
+      "when": "Start of LOAD",
+      "evidence": [
+        "p163",
+        "p164"
+      ]
+    },
+    {
+      "source": "PageCache",
+      "target": "LOAD executor",
+      "payload": "Provide pages",
+      "when": "Pages available",
+      "evidence": [
+        "p164"
+      ]
+    },
+    {
+      "source": "LOAD executor",
+      "target": "Acquired pages",
+      "payload": "Copy model weights",
+      "when": "Pages acquired from PageCache",
+      "evidence": [
+        "p164"
+      ]
+    },
+    {
+      "source": "LOAD executor",
+      "target": "Aborted LOAD",
+      "payload": "Stop before copying weights",
+      "when": "No pages available in PageCache",
+      "evidence": [
+        "p164"
+      ]
+    }
+  ],
+  "switch": [
+    {
+      "source": "Router",
+      "target": "Selected expert",
+      "payload": "Select highest-probability expert for token",
+      "when": "Routing",
+      "evidence": [
+        "p83"
+      ]
+    },
+    {
+      "source": "Selected expert",
+      "target": "Feedforward computation",
+      "payload": "Process token",
+      "when": "Within expert capacity",
+      "evidence": [
+        "p64",
+        "p83"
+      ]
+    },
+    {
+      "source": "Selected expert",
+      "target": "Residual connection",
+      "payload": "Skip expert computation",
+      "when": "Token exceeds expert capacity",
+      "evidence": [
+        "p83",
+        "p84",
+        "p85"
+      ]
+    },
+    {
+      "source": "Residual connection",
+      "target": "Next layer",
+      "payload": "Pass token representation directly",
+      "when": "Expert overflow",
+      "evidence": [
+        "p84",
+        "p85"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "design": "Post-hoc, new reader, same PNGs. Answer in English from each figure independently or U. These questions change both the endpoint names and the task. Excluded from the primary metric.",
+  "questions": {
+    "vllm": [
+      "Sample A1 向 Physical block 3 写入时，触发复制的是原先怎样的引用计数？",
+      "Sample A2 直接向 Physical block 1 写入时，该块引用计数是多少？"
+    ],
+    "switch": [
+      "Selected expert 在什么容量条件下进行 Feedforward computation？"
+    ]
+  },
+  "answers": {
+    "68a64c869d76": [
+      "Block 1's refcount was greater than 1.",
+      "1"
+    ],
+    "c5e1a9a04399": [
+      "When a slot is available."
+    ],
+    "c019bd3267ee": [
+      "Block 1's refcount was 2.",
+      "1"
+    ],
+    "aebcae792d9d": [
+      "When the token is within the expert's capacity."
+    ]
+  }
+}

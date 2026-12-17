@@ -7,6 +7,7 @@ import path from "node:path";
 import { pythonWith } from "./python-runtime.mjs";
 import { exportSource, sourceExportTool } from "./source-export.mjs";
 import { checkFileArgs, atomicWrite, readImage } from "./file-access.mjs";
+import { configureServerSession, sessionTools, checkBackgroundTool, isolatedDirectory } from "./session-scope.mjs";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -14,13 +15,15 @@ import { getOfficeJsBridge } from "./officejs-bridge.mjs";
 import { planReconstruction, reconstructionPlanTool } from "./adaptive-planner.mjs";
 
 const execFileAsync = promisify(execFile);
+configureServerSession();
 const SERVER_NAME = "figweft-ppt";
-const SERVER_VERSION = "0.1.1";
+const SERVER_VERSION = "0.2.0";
 const SUPPORTED_PROTOCOLS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const BRIDGE_PATH = path.join(SCRIPT_DIR, "powerpoint-bridge.ps1");
 const OOXML_BRIDGE_PATH = path.join(SCRIPT_DIR, "powerpoint-mac-bridge.py");
-const OOXML_STATE_DIR = String(process.env.FIGWEFT_STATE_DIR || process.env.FIGWEFT_MAC_DIR || "").trim()
+const isolated = isolatedDirectory();
+const OOXML_STATE_DIR = isolated || String(process.env.FIGWEFT_STATE_DIR || process.env.FIGWEFT_MAC_DIR || "").trim()
   || path.join(os.homedir(), ".codex", "figweft", "presentations", "sessions", `${process.pid}-${Date.now().toString(36)}`);
 const MAX_BUFFER = 20 * 1024 * 1024;
 const officeJsBridge = getOfficeJsBridge();
@@ -29,7 +32,7 @@ const VALID_FOCUS_POLICIES = new Set(["preserve", "foreground"]);
 let backendPreference = VALID_BACKENDS.has(String(process.env.FIGWEFT_PPT_BACKEND || "auto").toLowerCase())
   ? String(process.env.FIGWEFT_PPT_BACKEND || "auto").toLowerCase()
   : "auto";
-let focusPolicy = VALID_FOCUS_POLICIES.has(String(process.env.FIGWEFT_FOCUS_POLICY || "preserve").toLowerCase())
+let focusPolicy = !isolated && VALID_FOCUS_POLICIES.has(String(process.env.FIGWEFT_FOCUS_POLICY || "preserve").toLowerCase())
   ? String(process.env.FIGWEFT_FOCUS_POLICY || "preserve").toLowerCase()
   : "preserve";
 let hostPreference = ["auto", "powerpoint", "wps"].includes(String(process.env.FIGWEFT_PPT_HOST || "auto").toLowerCase())
@@ -38,6 +41,18 @@ let hostPreference = ["auto", "powerpoint", "wps"].includes(String(process.env.F
 let lockedBackend = null;
 let lockedHost = null;
 let mutationCount = 0;
+let showEdits = process.env.FIGWEFT_POWERPOINT_SYNC === "1" || focusPolicy === "foreground";
+
+// A desktop handoff is a single action. Only a visible launch or an explicit
+// session preference should keep refreshing a window as the file changes.
+function showDuringEdits(action, args = {}) {
+  if (isolated || process.env.FIGWEFT_POWERPOINT_SYNC === "0") return false;
+  if (action === "launch" || action === "new_presentation") {
+    if (args.visible !== undefined) return args.visible === true;
+  }
+  return showEdits;
+}
+const desktopActions = new Set(["refresh", "activate_slide", "verify_wps_slide", "close_presentation", "quit_application"]);
 
 const positionProperties = {
   left: { type: "number", minimum: -100000, maximum: 100000, description: "Left position in points (72 points = 1 inch)." },
@@ -91,7 +106,7 @@ const tools = [
   reconstructionPlanTool("powerpoint_plan_reconstruction"),
   {
     name: "powerpoint_status",
-    description: "Check Microsoft PowerPoint or WPS Presentation availability and the current managed presentation. Windows PowerPoint prefers COM; Mac PowerPoint prefers a connected Office.js task pane with per-object context.sync; WPS and unconnected Mac PowerPoint use the editable OOXML fallback. This is read-only.",
+    description: "Inspect the managed PPTX copy. By default desktop applications are not queried. Select a live backend explicitly to check its state.",
     inputSchema: {
       type: "object",
       properties: {
@@ -114,7 +129,7 @@ const tools = [
   },
   {
     name: "powerpoint_set_backend",
-    description: "Select the presentation backend for this MCP session. Use officejs for visible context.sync drawing in the current PowerPoint deck, com for Windows PowerPoint, ooxml for the safe PPTX working copy, or auto for platform selection. A backend cannot be changed after drawing mutations begin.",
+    description: "Use auto or ooxml for a PPTX working copy. Select officejs explicitly for the current PowerPoint deck or com for live Windows PowerPoint. Select the backend before opening a presentation or editing.",
     inputSchema: {
       type: "object",
       required: ["backend"],
@@ -154,15 +169,15 @@ const tools = [
   },
   {
     name: "powerpoint_launch",
-    description: "Connect to or open a presentation in Microsoft PowerPoint or WPS Presentation. A connected Mac PowerPoint Office.js task pane controls the current deck live; opening a file path uses COM or the safe OOXML working-copy backend because Office.js cannot open desktop files.",
+    description: "Prepare an editable PPTX copy in the background. Use visible=true only when desktop interaction is requested. Select com or officejs explicitly for live PowerPoint editing.",
     inputSchema: {
       type: "object",
       properties: {
         file_path: { type: "string", description: "Optional absolute path to an existing presentation. The editable OOXML PowerPoint/WPS backend accepts .pptx only; Windows COM may edit .pptm/.ppsx, while OOXML permits those formats only for read-only inspection." },
         create_if_missing: { type: "boolean", default: true, description: "Create a blank presentation only when no file and no active deck are available." },
         read_only: { type: "boolean", default: false },
-        visible: { type: "boolean", default: true },
-        maximize: { type: "boolean", default: true },
+        visible: { type: "boolean", description: "Show the presentation and subsequent edits in this session. Off by default." },
+        maximize: { type: "boolean", default: false },
         host_application: { type: "string", enum: ["auto", "powerpoint", "wps"], default: "auto" },
       },
       additionalProperties: false,
@@ -170,11 +185,12 @@ const tools = [
   },
   {
     name: "powerpoint_new_presentation",
-    description: "Create a separate blank presentation without repeatedly stealing focus under the default preserve policy. Use this to avoid modifying an already-open deck when starting new work.",
+    description: "Create a separate blank PPTX in the background by default. Request a visible window only for desktop drawing.",
     inputSchema: {
       type: "object",
       properties: {
-        maximize: { type: "boolean", default: true },
+        visible: { type: "boolean", description: "Show the presentation and subsequent edits in this session. Off by default." },
+        maximize: { type: "boolean", default: false },
         host_application: { type: "string", enum: ["auto", "powerpoint", "wps"], default: "auto" },
       },
       additionalProperties: false,
@@ -771,7 +787,7 @@ function powershellExecutable() {
   return candidate && existsSync(candidate) ? candidate : "powershell.exe";
 }
 
-async function runOoxmlBridge(action, args = {}) {
+async function runOoxmlBridge(action, args, sync) {
   if (!existsSync(OOXML_BRIDGE_PATH)) throw new Error(`OOXML presentation bridge is missing: ${OOXML_BRIDGE_PATH}`);
   const payload = JSON.stringify({ action, arguments: args });
   const launcher = await pythonWith("pptx", "PowerPoint/WPS requires Python with python-pptx.");
@@ -786,6 +802,7 @@ async function runOoxmlBridge(action, args = {}) {
           ...process.env,
           PYTHONIOENCODING: "utf-8",
           FIGWEFT_STATE_DIR: OOXML_STATE_DIR,
+          FIGWEFT_POWERPOINT_SYNC: sync ? "1" : "0",
           FIGWEFT_FOCUS_POLICY: String(args.focus_policy || focusPolicy),
           FIGWEFT_DEFER_REFRESH: args.defer_refresh === true ? "1" : "0",
         },
@@ -921,6 +938,15 @@ async function runComBridge(action, args = {}) {
 
 async function resolveBackend(action, args = {}) {
   const host = requestedHost(args);
+  if (!isolated && (action === "launch" || action === "new_presentation")) {
+    const selected = lockedBackend || backendPreference;
+    if (["com", "officejs"].includes(selected) && args.visible === false) {
+      throw new Error("Live PowerPoint cannot guarantee a hidden window. Use auto or ooxml in a separate session.");
+    }
+    if (selected === "officejs" && args.file_path) {
+      throw new Error("Office.js edits the currently connected presentation only. Use auto or ooxml to open a file path.");
+    }
+  }
   if (lockedBackend) {
     if (host !== "auto" && lockedHost && host !== lockedHost) {
       throw new Error(`This presentation session is locked to ${lockedHost} through ${lockedBackend}, but ${host} was requested. Start a new Codex task before switching target applications.`);
@@ -932,6 +958,7 @@ async function resolveBackend(action, args = {}) {
     return lockedBackend;
   }
   if (args.host_application !== undefined) hostPreference = host;
+  if (isolated) return "ooxml";
   if (host === "wps") {
     if (backendPreference === "officejs" || backendPreference === "com") throw new Error(`Backend ${backendPreference} cannot control WPS Presentation. Select ooxml or auto.`);
     return "ooxml";
@@ -945,18 +972,16 @@ async function resolveBackend(action, args = {}) {
     if (!(await windowsPowerPointAvailable())) throw new Error("PowerPoint COM was selected but desktop Microsoft PowerPoint is not registered on Windows.");
     return "com";
   }
-  if (backendPreference === "ooxml") return "ooxml";
-  if (process.platform === "win32" && await windowsPowerPointAvailable()) return "com";
-  if (action === "new_presentation" || (action === "launch" && args.file_path)) return "ooxml";
-  if (process.platform === "darwin" || process.platform === "win32") {
-    const status = await officeJsStatus(Number(args.wait_for_officejs_ms || 0));
-    if (status.connected) return "officejs";
-  }
+  // Showing a working copy must never attach to a different open presentation.
   return "ooxml";
 }
 
 async function runBridge(action, args = {}, forcedBackend = null) {
   const effectiveArgs = { ...args, focus_policy: args.focus_policy || focusPolicy };
+  if (isolated) {
+    if (action === "activate_slide") throw new Error("A background session cannot activate a window.");
+    effectiveArgs.focus_policy = "preserve";
+  }
   let requested = requestedHost(effectiveArgs);
   if (effectiveArgs.host_application === undefined && requested !== "auto") effectiveArgs.host_application = requested;
   const resolvedBackend = await resolveBackend(action, effectiveArgs);
@@ -964,13 +989,16 @@ async function runBridge(action, args = {}, forcedBackend = null) {
     throw new Error(`Sequence backend ${forcedBackend} cannot satisfy the requested ${resolvedBackend} route. Start a new task with one target application and backend.`);
   }
   const backend = forcedBackend || resolvedBackend;
+  const sync = showDuringEdits(action, args) ||
+    (!isolated && process.env.FIGWEFT_POWERPOINT_SYNC !== "0" && desktopActions.has(action));
+  if (backend === "ooxml" && action === "launch") effectiveArgs.visible = sync;
   if (requested === "wps" && backend !== "ooxml") throw new Error(`Backend ${backend} cannot control WPS Presentation.`);
 
   // An OOXML mutation requested with host=auto still needs a concrete target
   // before the first byte is written. Otherwise a later explicit WPS request
   // could reuse a working copy that was silently created for PowerPoint.
   if (backend === "ooxml" && requested === "auto" && !lockedHost && BACKEND_LOCKING_ACTIONS.has(action)) {
-    const preflight = await runOoxmlBridge("status", effectiveArgs);
+    const preflight = await runOoxmlBridge("status", effectiveArgs, sync);
     const detectedHost = String(preflight?.target_application || preflight?.host_application || "").trim().toLowerCase();
     if (!new Set(["powerpoint", "wps"]).has(detectedHost)) {
       throw new Error("The OOXML backend could not resolve host_application=auto to PowerPoint or WPS before mutation.");
@@ -982,7 +1010,8 @@ async function runBridge(action, args = {}, forcedBackend = null) {
   let value;
   if (backend === "officejs") value = await runOfficeJsBridge(action, effectiveArgs);
   else if (backend === "com") value = await runComBridge(action, effectiveArgs);
-  else value = await runOoxmlBridge(action, effectiveArgs);
+  else value = await runOoxmlBridge(action, effectiveArgs, sync);
+  if ((action === "launch" || action === "new_presentation") && args.visible !== undefined) showEdits = sync;
   if (BACKEND_LOCKING_ACTIONS.has(action)) {
     lockedBackend = backend;
     const reportedHost = String(value?.target_application || value?.host_application || "").trim().toLowerCase();
@@ -998,7 +1027,7 @@ async function runBridge(action, args = {}, forcedBackend = null) {
   }
   if (MUTATING_ACTIONS.has(action)) mutationCount += action === "draw_batch" ? Number(value?.operations_applied || 0) : 1;
   if (value && typeof value === "object") {
-    value.focus_policy = focusPolicy;
+    value.focus_policy = isolated ? "preserve" : focusPolicy;
     value.backend_selection = {
       selected: backend,
       preference: backendPreference,
@@ -1008,7 +1037,10 @@ async function runBridge(action, args = {}, forcedBackend = null) {
       mutation_count: mutationCount,
     };
     if (action === "status" || action === "capabilities") {
-      value.officejs_live = await officeJsStatus(0);
+      const wait = Number(args.wait_for_officejs_ms || 0);
+      value.officejs_live = (backend === "officejs" || (!isolated && wait > 0))
+        ? await officeJsStatus(backend === "officejs" ? 0 : wait)
+        : { connected: false, checked: false, isolated: Boolean(isolated) };
     }
   }
   return value;
@@ -1035,7 +1067,7 @@ function validateFields(tool, args) {
 
 // Some providers require every registered function to have a plain object root.
 // Keep alternative required fields in the description and enforce them on calls.
-const registeredTools = tools.map(tool => {
+const registeredTools = sessionTools(tools).map(tool => {
   if (!tool.inputSchema.anyOf) return tool;
   const { anyOf, ...inputSchema } = tool.inputSchema;
   const alternatives = anyOf.map(option => option.required.join(" + ")).join(" or ");
@@ -1085,6 +1117,7 @@ async function runSequence(args) {
     if (operation.type === "wait" && operation.ms !== undefined && (!Number.isFinite(operation.ms) || operation.ms < 0 || operation.ms > 10000)) {
       throw new Error(`Sequence wait at index ${index} requires ms from 0 to 10000.`);
     }
+    if ((isolated || process.env.FIGWEFT_POWERPOINT_SYNC === "0") && operation.type === "activate_slide") throw new Error("A background session cannot activate a window.");
     if (operation.type !== "wait") {
       validateFields(tools.find(tool => tool.name === "powerpoint_" + actionMap[operation.type]), operation);
     }
@@ -1097,6 +1130,7 @@ async function runSequence(args) {
     }
   }
   const sequenceBackend = await resolveBackend("status", args);
+  const refreshEnabled = sequenceBackend === "ooxml" && showDuringEdits("draw_sequence", args);
   const results = [];
   const fileRefreshes = [];
   const batches = [];
@@ -1106,7 +1140,7 @@ async function runSequence(args) {
   let currentIndex = 0;
 
   const flushFileRefresh = async (reason) => {
-    if (sequenceBackend !== "ooxml" || !pendingFileRefresh) return;
+    if (!refreshEnabled || !pendingFileRefresh) return;
     const result = await runBridge("refresh", { focus_policy: focusPolicy, host_application: lockedHost || args.host_application });
     fileRefreshes.push({ reason, after_operation_count: appliedObjects, result });
     pendingFileRefresh = false;
@@ -1206,7 +1240,7 @@ async function runSequence(args) {
     batches,
     elapsed_ms: Date.now() - started,
     context_sync_acknowledged_per_operation: sequenceBackend === "officejs",
-    file_refresh_strategy: sequenceBackend === "ooxml" ? pacingMode : "not-applicable",
+    file_refresh_strategy: sequenceBackend !== "ooxml" ? "not-applicable" : refreshEnabled ? pacingMode : "disabled",
     file_refresh_count: fileRefreshes.length,
     file_refreshes: fileRefreshes,
     results,
@@ -1214,6 +1248,7 @@ async function runSequence(args) {
 }
 
 async function handleTool(name, args = {}) {
+  checkBackgroundTool(name, args);
   if (name === "powerpoint_export_python") return { value: await exportSource(args, ".pptx") };
   if (name === "powerpoint_plan_reconstruction") return { value: planReconstruction(args) };
   if (name === "powerpoint_draw_sequence") return { value: await runSequence(args) };
@@ -1253,6 +1288,7 @@ async function handleTool(name, args = {}) {
     const requested = String(args.focus_policy || "preserve").toLowerCase();
     if (!VALID_FOCUS_POLICIES.has(requested)) throw new Error(`Unknown focus policy: ${requested}`);
     focusPolicy = requested;
+    showEdits = requested === "foreground";
     return {
       value: {
         focus_policy: focusPolicy,
@@ -1320,7 +1356,7 @@ async function handleTool(name, args = {}) {
   const wpsPreview = action === "verify_wps_slide" || (action === "close_presentation" && args.preview_id !== undefined);
   const value = await runBridge(action, wpsPreview ? { ...args, host_application: "wps" } : args);
   if (name === "powerpoint_get_capabilities") {
-    const availableTools = new Set(tools.map((tool) => tool.name));
+    const availableTools = new Set(registeredTools.map((tool) => tool.name));
     const familyToolMap = {
       text_box: "powerpoint_add_textbox",
       auto_shape: "powerpoint_add_shape",
@@ -1365,7 +1401,9 @@ async function handleMessage(message) {
       protocolVersion: SUPPORTED_PROTOCOLS.has(requested) ? requested : "2025-06-18",
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-      instructions: "Control Microsoft PowerPoint or WPS Presentation through the platform-selected backend. Windows PowerPoint prefers COM. Mac PowerPoint prefers a connected Office.js task pane and waits for context.sync after every object so drawing is visible; otherwise it reports and uses the file-backed OOXML fallback. WPS uses OOXML. Prefer bounded draw_sequence batches with zero artificial delay; use powerpoint_plan_reconstruction only for uncertain modules and preserve final structure plus visual review. Ordinary drawing preserves the user's foreground application by default; use powerpoint_set_focus_policy(foreground) only when the user explicitly wants PowerPoint/WPS kept in front, and use powerpoint_activate_slide for an intentional visible handoff. Call powerpoint_status, powerpoint_officejs_status when live Mac drawing is requested, and powerpoint_get_capabilities before editing. Never mix live and file-backed objects in one session, never use OS-level mouse or keyboard automation, preserve reconstructable content as native objects, use figure_panel for whole illustrations and atomic raster declarations for element-level reconstruction, and run structure plus renderer review at coherent checkpoints and on the final whole slide.",
+      instructions: isolated
+        ? "Use a background editable PPTX working copy. Inspect and save to a new path without opening, activating or closing applications. Do not use desktop automation."
+        : "Create or edit a separate PPTX working copy in the background by default. Use visible=true to display that copy only when requested. Select com or officejs explicitly before editing a live PowerPoint presentation. Prefer bounded draw_sequence batches with zero artificial delay; use powerpoint_plan_reconstruction only for uncertain modules and preserve final structure plus visual review. Ordinary drawing preserves the user's foreground application by default; use powerpoint_set_focus_policy(foreground) only when the user explicitly wants PowerPoint/WPS kept in front, and use powerpoint_activate_slide for an intentional visible handoff. Call powerpoint_status, powerpoint_officejs_status when live Mac drawing is requested, and powerpoint_get_capabilities before editing. Never mix live and file-backed objects in one session, never use OS-level mouse or keyboard automation, preserve reconstructable content as native objects, use figure_panel for whole illustrations and atomic raster declarations for element-level reconstruction, and run structure plus renderer review at coherent checkpoints and on the final whole slide.",
     });
   }
   if (method === "ping") return rpcResult(id, {});

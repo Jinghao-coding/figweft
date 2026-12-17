@@ -5,11 +5,13 @@ description: Create, reconstruct, refine, or export editable scientific figures 
 
 # Recreate Scientific Figure in draw.io
 
-Use MCP tools beginning with `drawio_live_`. Preserve the same scientific meaning and editability contract as the PowerPoint adapter, using editable composites when needed. Planning, execution, and review can stay in one agent; delegate only an independently useful subtask.
+Use `file update-cells` for background edits and `paper architecture` for a new diagram from a paper. For independent jobs choose a distinct `--isolated NAME` per task and save a new copy. Skip the desktop steps below in this mode. Use MCP tools beginning with `drawio_live_` when the user asks for a live editor. Preserve the same scientific meaning and editability contract as the PowerPoint adapter, using editable composites when needed. Planning, execution, and review can stay in one agent; delegate only an independently useful subtask.
 
 For complex reconstruction, read [Adaptive reconstruction workflow](../recreate-scientific-figure/references/adaptive-workflow.md). Use `drawio_live_plan_reconstruction` for uncertain module routes; obvious shapes and labels can be drawn directly.
 
 ## Establish a live session
+
+Keep one dedicated session per editor. Never attach to an arbitrary open debug port. Stop if the window or file changes, or if a close request returns `closed: false`. Saving a snapshot does not mark an open document clean. For a background edit of an existing file use `file update-cells --isolated NAME` with a separate output. Do not launch the desktop app to validate a background job.
 
 1. Call `drawio_live_get_capabilities` before choosing cell types.
 2. Launch or connect visibly with `step_delay_ms=0`, call `drawio_live_status`, and require `graph_ready=true`.

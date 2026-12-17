@@ -1,0 +1,274 @@
+[
+  {
+    "slug": "distserve",
+    "paper": "distserve",
+    "title": "请求分派与 KV 缓存传输",
+    "note": "需要继续生成的请求先发往队列最短的预填充实例，再派给负载最低的解码实例。解码实例按需拉取 KV 缓存，图中的缓存箭头沿数据传输方向绘制。",
+    "graph": {
+      "nodes": [
+        {
+          "id": "client",
+          "label": "Client"
+        },
+        {
+          "id": "controller",
+          "label": "Controller"
+        },
+        {
+          "id": "prefill",
+          "label": "Prefill instance"
+        },
+        {
+          "id": "decode",
+          "label": "Decoding instance"
+        }
+      ],
+      "edges": [
+        {
+          "source": "client",
+          "target": "controller",
+          "label": "Request",
+          "evidence": [
+            "p26",
+            "p107",
+            "p152"
+          ]
+        },
+        {
+          "source": "controller",
+          "target": "prefill",
+          "label": "Shortest queue",
+          "condition": "On arrival",
+          "evidence": [
+            "p107"
+          ]
+        },
+        {
+          "source": "controller",
+          "target": "decode",
+          "label": "Lowest load",
+          "condition": "After prefill",
+          "evidence": [
+            "p107"
+          ]
+        },
+        {
+          "source": "prefill",
+          "target": "decode",
+          "label": "KV cache",
+          "condition": "As needed",
+          "evidence": [
+            "p107"
+          ]
+        }
+      ]
+    },
+    "facts": [
+      "PDF 第 3、9、10 页。客户端提交请求，统一进入集中式控制器；省略接收客户端请求的 API 前端。",
+      "PDF 第 9 页，§4.3 及图 6。请求到达后，控制器将请求派给排队长度最短的预填充实例。",
+      "PDF 第 9 页，§4.3 及图 6。预填充阶段结束后，继续解码的请求派给负载最低的解码实例。",
+      "PDF 第 9 页，§4.3。预填充实例保留 KV 缓存，解码实例按需拉取。数据从预填充实例流向解码实例。"
+    ]
+  },
+  {
+    "slug": "mapreduce",
+    "paper": "mapreduce",
+    "title": "中间数据与位置元数据",
+    "note": "主节点转发中间分区的位置。Reduce 工作节点获知位置后通过 RPC 从 Map 工作节点的本地磁盘读取数据，图中箭头按数据流向绘制。",
+    "graph": {
+      "nodes": [
+        {
+          "id": "input",
+          "label": "Input split"
+        },
+        {
+          "id": "map",
+          "label": "Map worker"
+        },
+        {
+          "id": "master",
+          "label": "Master"
+        },
+        {
+          "id": "reduce",
+          "label": "Reduce worker"
+        },
+        {
+          "id": "file",
+          "label": "Output file"
+        }
+      ],
+      "edges": [
+        {
+          "source": "input",
+          "target": "map",
+          "label": "Input records",
+          "evidence": [
+            "p54"
+          ]
+        },
+        {
+          "source": "map",
+          "target": "master",
+          "label": "Partition locations",
+          "evidence": [
+            "p55",
+            "p59"
+          ]
+        },
+        {
+          "source": "master",
+          "target": "reduce",
+          "label": "Partition locations",
+          "evidence": [
+            "p55",
+            "p59"
+          ]
+        },
+        {
+          "source": "map",
+          "target": "reduce",
+          "label": "Intermediate pairs",
+          "condition": "After notification",
+          "evidence": [
+            "p55",
+            "p56"
+          ]
+        },
+        {
+          "source": "reduce",
+          "target": "file",
+          "label": "Reduced records",
+          "evidence": [
+            "p57"
+          ]
+        }
+      ]
+    },
+    "facts": [
+      "PDF 第 4 页，第 3 步。执行 Map 任务的工作节点读取相应输入分片，并解析出键值对。",
+      "PDF 第 4 页，第 4 步及 §3.2。Map 结果分区写入本地磁盘，分区位置返回主节点。",
+      "PDF 第 4 页，第 4 步及 §3.2。主节点将分区位置信息增量推送给正在执行 Reduce 任务的工作节点。",
+      "PDF 第 4 页，第 4–5 步。收到位置通知后，Reduce 工作节点用 RPC 从 Map 工作节点的本地磁盘读取中间键值对。图中只画返回的数据。",
+      "PDF 第 4 页，第 6 步。每个 Reduce 分区将归约结果追加到对应的输出文件。"
+    ]
+  },
+  {
+    "slug": "gfs",
+    "paper": "gfs",
+    "title": "文件块定位与读取",
+    "note": "客户端向主节点查询块句柄与副本位置，随后直接从所选块服务器读取数据。同一文件保持打开且元数据缓存有效时，再次读取同一块可跳过主节点。",
+    "graph": {
+      "nodes": [
+        {
+          "id": "app",
+          "label": "Application"
+        },
+        {
+          "id": "client",
+          "label": "GFS client"
+        },
+        {
+          "id": "master",
+          "label": "GFS master"
+        },
+        {
+          "id": "replica",
+          "label": "Chunkserver"
+        }
+      ],
+      "edges": [
+        {
+          "source": "app",
+          "target": "client",
+          "label": "File + offset",
+          "evidence": [
+            "p19",
+            "p36"
+          ]
+        },
+        {
+          "source": "client",
+          "target": "master",
+          "label": "File + index",
+          "condition": "Metadata miss",
+          "evidence": [
+            "p22",
+            "p36"
+          ]
+        },
+        {
+          "source": "master",
+          "target": "client",
+          "label": "Handle + replicas",
+          "evidence": [
+            "p26",
+            "p36"
+          ]
+        },
+        {
+          "source": "client",
+          "target": "replica",
+          "label": "Handle + range",
+          "evidence": [
+            "p29",
+            "p36"
+          ]
+        },
+        {
+          "source": "replica",
+          "target": "client",
+          "label": "Chunk data",
+          "evidence": [
+            "p19",
+            "p29",
+            "p35",
+            "p36"
+          ]
+        }
+      ]
+    },
+    "facts": [
+      "PDF 第 2–3 页，§2.3–2.4。应用给出文件名和字节偏移，链接到应用中的客户端代码将偏移换算为块索引。",
+      "PDF 第 3 页，§2.4 及图 1。缺少有效缓存时，客户端向主节点发送文件名和块索引。缓存过期或文件重新打开后需再次查询。",
+      "PDF 第 3 页，§2.4 及图 1。主节点回复块句柄与副本位置，客户端以文件名及块索引为键缓存这些元数据。",
+      "PDF 第 3 页，§2.4 及图 1。客户端选定一个副本，向所在的块服务器发送块句柄及块内字节范围。",
+      "PDF 第 2–3 页，§2.3–2.4 及图 1。所选块服务器将数据直接返回客户端，主节点不转发文件数据。"
+    ]
+  },
+  {
+    "slug": "vllm",
+    "paper": "vllm",
+    "title": "解码迭代中的双向通信",
+    "query": "broadcasts this control message",
+    "note": "调度器把控制消息广播给 GPU 工作进程。每轮结束时，工作进程把采样得到的 token 送回调度器。",
+    "facts": [
+      "PDF 第 9 页。控制消息包含输入 token ID 和各请求的块表。",
+      "PDF 第 9 页。图中回传的是本轮采样结果，工作进程间的 all-reduce 未画入此图。"
+    ]
+  },
+  {
+    "slug": "checksum",
+    "paper": "gfs",
+    "title": "校验和不匹配时的两条通知",
+    "query": "If a block does not match",
+    "note": "块服务器发现校验和不匹配时，对读取方返回错误，同时向主节点报告。两个动作共用同一触发条件。",
+    "facts": [
+      "PDF 第 10 页，§5.2。读取方收到错误后可改读其他副本。",
+      "PDF 第 10 页，§5.2。主节点收到校验不匹配报告，并安排从其他副本复制。"
+    ]
+  },
+  {
+    "slug": "coordinator",
+    "paper": "mapreduce",
+    "title": "作业启动、任务分配与完成通知",
+    "query": "Execution Overview",
+    "note": "程序从执行概述中抽出调用、工作分配、位置通知与唤醒四步。图中的 workers 泛指工作节点，reduce worker 表示其中执行归约任务的角色。",
+    "facts": [
+      "PDF 第 4 页，第 1 步。用户程序调用 MapReduce 函数。",
+      "PDF 第 4 页，第 2 步。主节点向空闲工作节点分配 Map 或 Reduce 任务。",
+      "PDF 第 4 页，第 5 步。主节点通知 Reduce 工作节点中间文件的位置。",
+      "PDF 第 4 页，第 7 步。全部 Map 和 Reduce 任务结束后，主节点唤醒用户程序。"
+    ]
+  }
+]

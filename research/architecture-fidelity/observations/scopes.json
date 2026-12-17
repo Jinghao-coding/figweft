@@ -1,0 +1,12 @@
+{
+  "mapreduce": "MapReduce shuffle. Show what a reduce worker obtains and where it comes from.",
+  "gfs": "GFS first read. Illustrate how the client requests a chunk, focusing on outgoing requests.",
+  "ray": "Ray bottom-up scheduling. Show initial routing given ready inputs and sufficient local resources.",
+  "distserve": "DistServe scheduling. Trace the dispatch of a request requiring multiple output tokens.",
+  "orca": "Orca two-stage engine in Fig. 7. Trace controller communication, including completion.",
+  "memcache": "Memcache query cache. Show how the web server handles a normal database-backed read after looking up a key.",
+  "raft": "Raft election. Show how a candidate waiting for votes can change role.",
+  "vllm": "PagedAttention Fig. 8. Trace the destinations of KV appends to the last, partially full block during parallel sampling.",
+  "clockwork": "Clockwork worker. Illustrate how a LOAD action acquires pages and what happens next.",
+  "switch": "Switch Transformer Fig. 3. Show the execution of a routed token under the capacity limit, including overflow."
+}

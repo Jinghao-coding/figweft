@@ -17,7 +17,7 @@ const DEFAULT_COMMAND_TIMEOUT_MS = 45_000;
 const DEFAULT_CLIENT_TTL_MS = 35_000;
 const DEFAULT_LONG_POLL_MS = 20_000;
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
-const SERVER_VERSION = "0.1.1";
+const SERVER_VERSION = "0.2.0";
 
 const CONTENT_TYPES = {
   ".css": "text/css; charset=utf-8",
@@ -221,6 +221,7 @@ export class OfficeJsCommandBridge {
     const resultPromise = new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(command.id);
+        this.commandQueue = this.commandQueue.filter(item => item.id !== command.id);
         reject(new Error(`Office.js command timed out after ${timeoutMs} ms: ${command.action}`));
       }, timeoutMs);
       this.pending.set(command.id, { resolve, reject, timer, action: command.action });
@@ -256,7 +257,8 @@ export class OfficeJsCommandBridge {
   #touchClient(clientId, metadata = {}) {
     const id = normalizeClientId(clientId);
     const now = Date.now();
-    if (this.client && this.client.id !== id && now - this.client.lastSeen <= this.clientTtlMs) {
+    if (this.client && this.client.id !== id && (this.pending.size || this.commandWaiter ||
+        now - this.client.lastSeen <= this.clientTtlMs)) {
       const error = new Error("Another PowerPoint task pane is already connected. Close the other FigWeft Live pane before selecting a different deck.");
       error.statusCode = 409;
       throw error;

@@ -1,0 +1,89 @@
+{
+  "noText": {
+    "mapreduce": "A",
+    "gfs": "B",
+    "ray": "B",
+    "distserve": "A",
+    "orca": "B",
+    "memcache": "A",
+    "raft": "A",
+    "vllm": "B",
+    "clockwork": "B",
+    "switch": "A"
+  },
+  "withText": {
+    "mapreduce": [
+      "A",
+      "p55",
+      "p56"
+    ],
+    "gfs": [
+      "B",
+      "p36"
+    ],
+    "ray": [
+      "B",
+      "p98"
+    ],
+    "distserve": [
+      "A",
+      "p107"
+    ],
+    "orca": [
+      "B",
+      "p165"
+    ],
+    "memcache": [
+      "A",
+      "p21"
+    ],
+    "raft": [
+      "A",
+      "p81"
+    ],
+    "vllm": [
+      "B",
+      "p280"
+    ],
+    "clockwork": [
+      "B",
+      "p164"
+    ],
+    "switch": [
+      "A",
+      "p83",
+      "p84",
+      "p85"
+    ]
+  },
+  "cards": {
+    "05a39370997c": "A",
+    "08e8fc1f46a7": "U",
+    "2007561cdaa1": "B",
+    "243b71b34a5c": "A",
+    "345951f603ce": "A",
+    "3fbca5463cd8": "B",
+    "4709dc521b2a": "A",
+    "4973e814d159": "B",
+    "650f38e220e4": "U",
+    "75986de0da4b": "U",
+    "7c2345b55b27": "B",
+    "7ee72958734f": "B",
+    "90524c6303c1": "B",
+    "94810f751b4c": "A",
+    "9a4b4ec5d245": "B",
+    "9ce62f42e9bb": "A",
+    "9dc512506fb4": "A",
+    "a2f2c87cf252": "A",
+    "aadbc4ca5cc6": "B",
+    "c1fcbc188e19": "B",
+    "c6de73013341": "B",
+    "df08b1ff754e": "U",
+    "e4fbd07c12c1": "A",
+    "e62710e3aa73": "U",
+    "e6d9c6708ffb": "A",
+    "eb5078c8c009": "U",
+    "fb12d43da472": "A",
+    "ff419ca421fc": "B"
+  }
+}

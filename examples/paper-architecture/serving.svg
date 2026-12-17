@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1188" height="252" viewBox="0 0 1188 252" font-family="Arial, Helvetica, sans-serif">
+  <title>Split Serving with a Shared Prefix Cache</title>
+  <desc>Architecture with 6 components and 7 directed flows. The data-evidence attributes identify source passages.</desc>
+  <defs><marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9.5" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#3C607A"/></marker><marker id="back" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" refX="9.5" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 Z" fill="#A35424"/></marker></defs>
+  <rect width="100%" height="100%" fill="#FFFFFF"/>
+  <g id="flow-1" data-source="n1" data-target="n2" data-evidence="p2">
+    <path d="M144 152 L258 152" stroke="#3C607A" stroke-width="2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  </g>
+  <g id="flow-2" data-source="n2" data-target="n3" data-evidence="p2">
+    <path d="M370 137 L388 137 L388 111 L532 111" stroke="#3C607A" stroke-width="2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  </g>
+  <g id="flow-3" data-source="n3" data-target="n2" data-evidence="p2">
+    <path d="M610 84 L610 58 L314 58 L314 125" stroke="#A35424" stroke-width="2" fill="none" stroke-linejoin="round" stroke-dasharray="7 4" marker-end="url(#back)"/>
+  </g>
+  <g id="flow-4" data-source="n2" data-target="n4" data-evidence="p3">
+    <path d="M370 167 L388 167 L388 193 L532 193" stroke="#3C607A" stroke-width="2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  </g>
+  <g id="flow-5" data-source="n4" data-target="n5" data-evidence="p3">
+    <path d="M688 193 L788 193 L788 161 L806 161" stroke="#3C607A" stroke-width="2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  </g>
+  <g id="flow-6" data-source="n2" data-target="n5" data-evidence="p3">
+    <path d="M370 152 L388 152 L388 143 L806 143" stroke="#3C607A" stroke-width="2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  </g>
+  <g id="flow-7" data-source="n5" data-target="n6" data-evidence="p3">
+    <path d="M962 152 L1044 152" stroke="#3C607A" stroke-width="2" fill="none" stroke-linejoin="round" marker-end="url(#arrow)"/>
+  </g>
+  <g id="node-n1" data-evidence="p2">
+    <rect x="32" y="125" width="112" height="54" rx="15" fill="#F1F5F9" stroke="#70879B" stroke-width="1.6"/>
+    <text x="88" y="157.78" text-anchor="middle" font-size="17" font-weight="700" fill="#233E55">gateway</text>
+  </g>
+  <g id="node-n2" data-evidence="p2 p3">
+    <rect x="258" y="125" width="112" height="54" rx="7" fill="#174C82" stroke="#133F70" stroke-width="1.6"/>
+    <text x="314" y="157.78" text-anchor="middle" font-size="17" font-weight="700" fill="#FFFFFF">router</text>
+  </g>
+  <g id="node-n3" data-evidence="p2">
+    <rect x="532" y="84" width="156" height="54" rx="7" fill="#E6F0FF" stroke="#427BC1" stroke-width="1.6"/>
+    <text x="610" y="116.78" text-anchor="middle" font-size="17" font-weight="700" fill="#15467E">cache manager</text>
+  </g>
+  <g id="node-n4" data-evidence="p3">
+    <rect x="532" y="166" width="156" height="54" rx="7" fill="#E6F0FF" stroke="#427BC1" stroke-width="1.6"/>
+    <text x="610" y="198.78" text-anchor="middle" font-size="17" font-weight="700" fill="#15467E">prefill worker</text>
+  </g>
+  <g id="node-n5" data-evidence="p3">
+    <rect x="806" y="125" width="156" height="54" rx="7" fill="#E6F0FF" stroke="#427BC1" stroke-width="1.6"/>
+    <text x="884" y="157.78" text-anchor="middle" font-size="17" font-weight="700" fill="#15467E">decode worker</text>
+  </g>
+  <g id="node-n6" data-evidence="p3">
+    <rect x="1044" y="125" width="112" height="54" rx="15" fill="#DDF5EF" stroke="#148373" stroke-width="1.6"/>
+    <text x="1100" y="157.78" text-anchor="middle" font-size="17" font-weight="700" fill="#095D54">client</text>
+  </g>
+  <g id="label-1">
+    <rect x="164" y="126" width="74" height="22" fill="#FFFFFF"/>
+    <text x="201" y="141.42" text-anchor="middle" font-size="13" font-weight="400" fill="#213C54">requests</text>
+  </g>
+  <g id="label-2">
+    <rect x="415" y="85" width="90" height="22" fill="#FFFFFF"/>
+    <text x="460" y="100.42" text-anchor="middle" font-size="13" font-weight="400" fill="#213C54">prefix keys</text>
+  </g>
+  <g id="label-3">
+    <rect x="402" y="32" width="120" height="22" fill="#FFFFFF"/>
+    <text x="462" y="47.42" text-anchor="middle" font-size="13" font-weight="400" fill="#A35424">matching blocks</text>
+  </g>
+  <g id="label-4">
+    <rect x="399" y="167" width="122" height="22" fill="#FFFFFF"/>
+    <text x="460" y="182.42" text-anchor="middle" font-size="13" font-weight="400" fill="#213C54">uncached tokens</text>
+  </g>
+  <g id="label-5">
+    <rect x="699" y="167" width="78" height="22" fill="#FFFFFF"/>
+    <text x="738" y="182.42" text-anchor="middle" font-size="13" font-weight="400" fill="#213C54">KV blocks</text>
+  </g>
+  <g id="label-6">
+    <rect x="400" y="117" width="104" height="22" fill="#FFFFFF"/>
+    <text x="452" y="132.42" text-anchor="middle" font-size="13" font-weight="400" fill="#213C54">cached blocks</text>
+  </g>
+  <g id="label-7">
+    <rect x="974" y="126" width="58" height="22" fill="#FFFFFF"/>
+    <text x="1003" y="141.42" text-anchor="middle" font-size="13" font-weight="400" fill="#213C54">tokens</text>
+  </g>
+</svg>

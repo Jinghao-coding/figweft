@@ -72,6 +72,12 @@ Include incident connectors when moving nodes, and recheck their endpoints after
 
 Use delete/replace operations only for the exact defective object and only when in-place correction cannot express the required result.
 
+## Verify a local file correction
+
+For saved draw.io or PPTX copies with a corresponding reference image, `drawio_correct_local` measures one object's `position`, `fill_color` or `line_width`. Identify the object using a cell ID or slide index and shape name or ID. Supply a padded region in full render pixels. For width, sample an isolated shaft. Keep the reference crop and rendering scale consistent with the audit. [Parameters and examples](../../docs/guide.md#compare-a-reference-and-correct-one-object)
+
+Read `accepted` and `reason` before using the result. On success, inspect the returned native patch and the separate output copy. No command is applied to the live session. On rejection, keep the input and check alignment and the reported outside changes before attempting another correction.
+
 ## Correction recipes
 
 ### Arrowhead or path overlaps a rectangle

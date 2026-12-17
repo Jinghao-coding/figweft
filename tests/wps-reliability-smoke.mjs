@@ -68,7 +68,7 @@ function rpcClient(child) {
 }
 
 const python = await findPython();
-for (const suite of ["wps-bridge-unit.py", "wps-preview-unit.py", "working-copy-test.py"]) {
+for (const suite of ["wps-bridge-unit.py", "wps-preview-unit.py", "working-copy-test.py", "reference-test.py", "session-isolation-test.py"]) {
   await execFileAsync(python, [path.join(root, "tests", suite)], { cwd: root, maxBuffer: 10 * 1024 * 1024 });
 }
 
@@ -152,8 +152,8 @@ try {
   assert.equal(sequence.structuredContent.backend, "ooxml");
   assert.equal(sequence.structuredContent.pacing_mode, "checkpoint");
   assert.equal(sequence.structuredContent.object_operations_applied, 25);
-  assert.equal(sequence.structuredContent.file_refresh_count, 3);
-  assert.deepEqual(sequence.structuredContent.file_refreshes.map((item) => item.after_operation_count), [10, 20, 25]);
+  assert.equal(sequence.structuredContent.file_refresh_count, 0);
+  assert.equal(sequence.structuredContent.file_refresh_strategy, "disabled");
 
   const status = await rpc.call("tools/call", { name: "powerpoint_status", arguments: { host_application: "wps" } });
   assert.equal(status.isError, undefined);
@@ -171,4 +171,4 @@ try {
   await fs.rm(temporary, { recursive: true, force: true });
 }
 
-console.log("WPS discovery, truthful status, failed-open handling, and checkpoint refresh tests passed.");
+console.log("WPS discovery, truthful status, failed-open handling, and background batch tests passed.");

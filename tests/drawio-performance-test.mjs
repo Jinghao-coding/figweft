@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import vm from "node:vm";
+import { EventEmitter } from "node:events";
+import { cliRoot, sessionTools, checkBackgroundTool } from "../scripts/session-scope.mjs";
 import { checkFileArgs } from "../scripts/file-access.mjs";
 import { fileURLToPath } from "node:url";
 import { planReconstruction, reconstructionPlanTool } from "../scripts/adaptive-planner.mjs";
@@ -84,13 +86,13 @@ function createHarness({ screenshotFailure = false, transportFailure = false } =
     requestAnimationFrame: (callback) => callback(0), setTimeout: (callback) => callback(), performance,
   });
   const server = vm.createContext({
-    process, Buffer, console, path, os, performance, planReconstruction, reconstructionPlanTool, checkFileArgs,
+    process, Buffer, console, path, os, performance, AbortSignal, sessionTools, checkBackgroundTool, planReconstruction, reconstructionPlanTool, checkFileArgs,
     markerProperties, markerStyle,
     resolveDrawioExecutable: () => ({ executable: "fake-drawio", source: "test" }),
     WebSocket: { OPEN: 1 },
     setTimeout: (callback, ms) => { metrics.delays.push(ms); callback(); return 0; }, clearTimeout: () => {},
   });
-  vm.runInContext(`${serverBody}\nglobalThis.harness = { handleTool, handleMessage, live, tools };`, server);
+  vm.runInContext(`${serverBody}\nglobalThis.harness = { handleTool, handleMessage, live, tools, findTarget };`, server);
   server.harness.live.cdp = {
     ws: { readyState: 1 },
     async call(method, params) {
@@ -102,7 +104,7 @@ function createHarness({ screenshotFailure = false, transportFailure = false } =
       catch (error) { return { exceptionDetails: { exception: { description: error.message } } }; }
     },
   };
-  return { ...server.harness, cells, graph, metrics, renderer };
+  return { ...server.harness, cells, graph, metrics, renderer, server };
 }
 
 const shapes = (count) => Array.from({ length: count }, (_, index) => ({ type: "shape", id: `node-${index}`, label: `Node ${index}`, x: index * 20, y: 10, width: 18, height: 12, shape: "rectangle" }));
@@ -277,6 +279,59 @@ test("audit caps examples only, counts every finding and puts hard failures firs
   const complete = await audit(2);
   assert.equal(complete.findings_truncated, false);
   assert.equal(complete.findings.length, 2);
+});
+
+test("a CLI thread gets a stable private root unless the user chose a directory", () => {
+  const env = { CODEX_THREAD_ID: "A" };
+  assert.equal(cliRoot(env), cliRoot({ ...env }));
+  assert.notEqual(cliRoot(env), cliRoot({ CODEX_THREAD_ID: "B" }));
+  assert.equal(cliRoot({ ...env, FIGWEFT_STATE_DIR: "." }), path.resolve("."));
+});
+
+test("only the recorded draw.io window and document may receive edits", async () => {
+  const h = createHarness();
+  const pages = ["other", "mine"].map(id => ({ type: "page", id, webSocketDebuggerUrl: "ws://test", title: "draw.io" }));
+  h.server.fetch = async () => ({ ok: true, json: () => pages });
+  assert.equal((await h.findTarget(18000, "mine")).id, "mine");
+  assert.equal(await h.findTarget(18000, "missing"), null);
+  Object.assign(h.live, { target: { id: "mine" }, file: null, document: "doc1" });
+  for (const state of [{ document_id: "doc2" }, { document_id: "doc1", file_path: "/other.drawio" }]) {
+    h.server.currentDocument = async () => state;
+    await assert.rejects(h.handleTool("drawio_live_draw_sequence", { operations: shapes(1) }), /document changed/);
+  }
+  assert.equal(h.cells.size, 0);
+});
+
+test("closing a scratch window requires a clean sole document and a confirmed exit", async () => {
+  const h = createHarness();
+  const child = new EventEmitter();
+  let exits = false, requests = 0;
+  Object.assign(child, { exitCode: null, signalCode: null, pid: 31,
+    kill() { requests++; if (exits) child.emit("exit", 0); return true; } });
+  Object.assign(h.live, { process: child, target: { id: "mine" }, file: null, document: "doc1" });
+  h.live.cdp.ws.close = () => {};
+  const close = async () => (await h.handleTool("drawio_live_close_session", { confirm: true })).value;
+  for (const state of [{ modified: true }, { modified: false, saving: true }, {}]) {
+    h.server.currentDocument = async () => ({ document_id: "doc1", ...state });
+    const result = await close();
+    assert.equal(result.closed, false);
+    assert.equal(result.reason, "unsaved_or_unverified");
+  }
+  h.server.currentDocument = async () => ({ document_id: "doc1", modified: false });
+  const pages = ["mine", "other"].map(id => ({ type: "page", id }));
+  h.server.fetch = async () => ({ ok: true, json: () => pages });
+  assert.equal((await close()).reason, "other_windows_present");
+  assert.equal(requests, 0);
+  pages.pop();
+  h.server.setTimeout = callback => setImmediate(callback);
+  h.server.clearTimeout = clearImmediate;
+  const pending = await close();
+  assert.equal(pending.closed, false);
+  assert.equal(pending.reason, "exit_not_confirmed");
+  assert.equal(h.live.process, child);
+  exits = true;
+  assert.equal((await close()).closed, true);
+  assert.equal(h.live.process, null);
 });
 
 let failures = 0;

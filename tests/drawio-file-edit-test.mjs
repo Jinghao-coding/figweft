@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -9,8 +9,8 @@ import { fileURLToPath } from "node:url";
 
 const run = promisify(execFile);
 const root = fileURLToPath(new URL("../", import.meta.url));
-async function call(tool, args) {
-  const { stdout } = await run(process.execPath, ["scripts/figweft.mjs", "file", tool, "--json", JSON.stringify(args)], { cwd: root });
+async function call(tool, args, env = process.env) {
+  const { stdout } = await run(process.execPath, ["scripts/figweft.mjs", "file", tool, "--json", JSON.stringify(args)], { cwd: root, env });
   return JSON.parse(stdout).result;
 }
 async function scratch(t) {
@@ -85,4 +85,51 @@ test("doctor reports a missing draw.io executable even when the MCP probe succee
     const file = report.servers.find(s => s.group === "file");
     return !report.ok && file.drawio_available === false && file.path === missing && !!file.error;
   });
+});
+
+test("status and doctor discover an executable on PATH without starting it", async (t) => {
+  const dir = await scratch(t);
+  const marker = path.join(dir, "invoked");
+  const file = process.platform === "win32" ? process.execPath : path.join(dir, "fake-drawio");
+  if (process.platform !== "win32") {
+    await writeFile(file, '#!/bin/sh\necho invoked > "$TEST_MARKER"\necho 42.0.0\n', { mode: 0o755 });
+  }
+  const env = { ...process.env, DRAWIO_PATH: path.basename(file), TEST_MARKER: marker,
+    PATH: path.dirname(file) + path.delimiter + process.env.PATH, FIGWEFT_OFFICEJS_DIR: dir };
+  const status = await call("status", {}, env);
+  assert.equal(status.available, true);
+  assert.equal(status.path, file);
+  assert.equal(status.version, "unknown");
+  const isolated = await call("status", {}, { ...env, FIGWEFT_ISOLATED_SESSION: "diagnostics" });
+  assert.equal(isolated.available, true);
+  assert.equal(isolated.version, "unknown");
+  const { stdout } = await run(process.execPath, ["scripts/figweft.mjs", "doctor"], { cwd: root, env });
+  const probe = JSON.parse(stdout).servers.find(s => s.group === "file");
+  assert.equal(probe.drawio_available, true);
+  assert.equal(probe.drawio_version, "unknown");
+  assert.equal(probe.path, file);
+  await assert.rejects(readFile(marker), { code: "ENOENT" });
+});
+
+test("status rejects a directory and a non-executable file", async (t) => {
+  const dir = await scratch(t);
+  const check = file => call("status", {}, { ...process.env, DRAWIO_PATH: file });
+  assert.equal((await check(dir)).available, false);
+  if (process.platform !== "win32") {
+    const file = path.join(dir, "drawio");
+    await writeFile(file, "not an executable", { mode: 0o644 });
+    assert.equal((await check(file)).available, false);
+  }
+});
+
+test("macOS status reads the bundle version and tolerates missing metadata", { skip: process.platform !== "darwin" }, async (t) => {
+  const dir = path.join(await scratch(t), "draw.io.app", "Contents");
+  const file = path.join(dir, "MacOS", "draw.io");
+  await mkdir(path.dirname(file), { recursive: true });
+  await writeFile(file, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const env = { ...process.env, DRAWIO_PATH: file };
+  assert.equal((await call("status", {}, env)).version, "unknown");
+  await writeFile(path.join(dir, "Info.plist"),
+    '<plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>32.8.0</string></dict></plist>');
+  assert.equal((await call("status", {}, env)).version, "32.8.0");
 });

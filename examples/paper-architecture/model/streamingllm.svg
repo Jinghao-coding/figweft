@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1260" height="520" viewBox="0 0 1260 520" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" stroke-linejoin="round">
+<title>StreamingLLM · Two number lines for token 9</title><desc>The rolling cache keeps the four initial attention sinks and recent KV. Position information uses the contiguous cache order, including the current token.</desc>
+<defs></defs>
+<rect width="100%" height="100%" fill="white"/>
+<g id="region-1" data-evidence="p40 p70 p71"><title>Sequence order when decoding token 9</title>
+<text x="28" y="60.18" text-anchor="start" font-size="27" font-weight="700" fill="#242735">Token IDs</text>
+<text x="436" y="54.98" text-anchor="middle" font-size="22" font-weight="700" fill="#66450C">Attention sinks</text>
+<text x="730" y="54.98" text-anchor="middle" font-size="22" font-weight="700" fill="#505964">Evicted</text>
+<text x="975" y="54.98" text-anchor="middle" font-size="22" font-weight="700" fill="#11686B">Recent context</text>
+<text x="1174.5" y="54.64" text-anchor="middle" font-size="21" font-weight="700" fill="#734399">Current</text>
+<polyline points="244,73 628,73" fill="none" stroke="#F1C659" stroke-width="4"  />
+<polyline points="636,73 824,73" fill="none" stroke="#DBDEE3" stroke-width="4"  />
+<polyline points="832,73 1118,73" fill="none" stroke="#11686B" stroke-width="4"  />
+<polyline points="1126,73 1216,73" fill="none" stroke="#734399" stroke-width="4"  />
+<text x="28" y="122.64" text-anchor="start" font-size="21" font-weight="400" fill="#505964">Original order</text>
+<rect x="244" y="90" width="90" height="62" rx="3" fill="#F1C659" stroke="none" stroke-width="2"/>
+<text x="289" y="129.84" text-anchor="middle" font-size="26" font-weight="700" fill="#181A1D">0</text>
+<rect x="342" y="90" width="90" height="62" rx="3" fill="#F1C659" stroke="none" stroke-width="2"/>
+<text x="387" y="129.84" text-anchor="middle" font-size="26" font-weight="700" fill="#181A1D">1</text>
+<rect x="440" y="90" width="90" height="62" rx="3" fill="#F1C659" stroke="none" stroke-width="2"/>
+<text x="485" y="129.84" text-anchor="middle" font-size="26" font-weight="700" fill="#181A1D">2</text>
+<rect x="538" y="90" width="90" height="62" rx="3" fill="#F1C659" stroke="none" stroke-width="2"/>
+<text x="583" y="129.84" text-anchor="middle" font-size="26" font-weight="700" fill="#181A1D">3</text>
+<rect x="636" y="90" width="90" height="62" rx="3" fill="#DBDEE3" stroke="none" stroke-width="2"/>
+<text x="681" y="129.84" text-anchor="middle" font-size="26" font-weight="700" fill="#505964">4</text>
+<rect x="734" y="90" width="90" height="62" rx="3" fill="#DBDEE3" stroke="none" stroke-width="2"/>
+<text x="779" y="129.84" text-anchor="middle" font-size="26" font-weight="700" fill="#505964">5</text>
+<rect x="832" y="90" width="90" height="62" rx="3" fill="#11686B" stroke="none" stroke-width="2"/>
+<text x="877" y="129.84" text-anchor="middle" font-size="26" font-weight="700" fill="#FFFFFF">6</text>
+<rect x="930" y="90" width="90" height="62" rx="3" fill="#11686B" stroke="none" stroke-width="2"/>
+<text x="975" y="129.84" text-anchor="middle" font-size="26" font-weight="700" fill="#FFFFFF">7</text>
+<rect x="1028" y="90" width="90" height="62" rx="3" fill="#11686B" stroke="none" stroke-width="2"/>
+<text x="1073" y="129.84" text-anchor="middle" font-size="26" font-weight="700" fill="#FFFFFF">8</text>
+<rect x="1126" y="90" width="90" height="62" rx="3" fill="#734399" stroke="none" stroke-width="2"/>
+<text x="1171" y="129.84" text-anchor="middle" font-size="26" font-weight="700" fill="#FFFFFF">9</text>
+</g>
+<g id="region-2" data-evidence="p70 p71"><title>Retained initial tokens and rolling context</title>
+<rect x="244" y="152" width="90" height="144" rx="0" fill="#FCF3D9" stroke="none" stroke-width="2"/>
+<rect x="342" y="152" width="90" height="144" rx="0" fill="#FCF3D9" stroke="none" stroke-width="2"/>
+<rect x="440" y="152" width="90" height="144" rx="0" fill="#FCF3D9" stroke="none" stroke-width="2"/>
+<rect x="538" y="152" width="90" height="144" rx="0" fill="#FCF3D9" stroke="none" stroke-width="2"/>
+<polygon points="832,152 922,152 726,296 636,296" fill="#D4E9E8" stroke="none" stroke-width="2"/>
+<polygon points="930,152 1020,152 824,296 734,296" fill="#D4E9E8" stroke="none" stroke-width="2"/>
+<polygon points="1028,152 1118,152 922,296 832,296" fill="#D4E9E8" stroke="none" stroke-width="2"/>
+<polygon points="1126,152 1216,152 1020,296 930,296" fill="#E9DCF3" stroke="none" stroke-width="2"/>
+<text x="28" y="334.14" text-anchor="start" font-size="21" font-weight="400" fill="#505964">Attention input</text>
+<rect x="244" y="296" width="90" height="62" rx="3" fill="#F1C659" stroke="none" stroke-width="2"/>
+<text x="289" y="335.84" text-anchor="middle" font-size="26" font-weight="700" fill="#181A1D">0</text>
+<rect x="342" y="296" width="90" height="62" rx="3" fill="#F1C659" stroke="none" stroke-width="2"/>
+<text x="387" y="335.84" text-anchor="middle" font-size="26" font-weight="700" fill="#181A1D">1</text>
+<rect x="440" y="296" width="90" height="62" rx="3" fill="#F1C659" stroke="none" stroke-width="2"/>
+<text x="485" y="335.84" text-anchor="middle" font-size="26" font-weight="700" fill="#181A1D">2</text>
+<rect x="538" y="296" width="90" height="62" rx="3" fill="#F1C659" stroke="none" stroke-width="2"/>
+<text x="583" y="335.84" text-anchor="middle" font-size="26" font-weight="700" fill="#181A1D">3</text>
+<rect x="636" y="296" width="90" height="62" rx="3" fill="#11686B" stroke="none" stroke-width="2"/>
+<text x="681" y="335.84" text-anchor="middle" font-size="26" font-weight="700" fill="#FFFFFF">6</text>
+<rect x="734" y="296" width="90" height="62" rx="3" fill="#11686B" stroke="none" stroke-width="2"/>
+<text x="779" y="335.84" text-anchor="middle" font-size="26" font-weight="700" fill="#FFFFFF">7</text>
+<rect x="832" y="296" width="90" height="62" rx="3" fill="#11686B" stroke="none" stroke-width="2"/>
+<text x="877" y="335.84" text-anchor="middle" font-size="26" font-weight="700" fill="#FFFFFF">8</text>
+<rect x="930" y="296" width="90" height="62" rx="3" fill="#734399" stroke="none" stroke-width="2"/>
+<text x="975" y="335.84" text-anchor="middle" font-size="26" font-weight="700" fill="#FFFFFF">9</text>
+</g>
+<g id="region-3" data-evidence="p71"><title>Contiguous positions for relative encoding</title>
+<text x="28" y="401.82" text-anchor="start" font-size="23" font-weight="700" fill="#242735">Position IDs</text>
+<text x="289" y="402.32" text-anchor="middle" font-size="23" font-weight="700" fill="#242735">0</text>
+<text x="387" y="402.32" text-anchor="middle" font-size="23" font-weight="700" fill="#242735">1</text>
+<text x="485" y="402.32" text-anchor="middle" font-size="23" font-weight="700" fill="#242735">2</text>
+<text x="583" y="402.32" text-anchor="middle" font-size="23" font-weight="700" fill="#242735">3</text>
+<text x="681" y="402.32" text-anchor="middle" font-size="23" font-weight="700" fill="#242735">4</text>
+<text x="779" y="402.32" text-anchor="middle" font-size="23" font-weight="700" fill="#242735">5</text>
+<text x="877" y="402.32" text-anchor="middle" font-size="23" font-weight="700" fill="#242735">6</text>
+<text x="975" y="402.32" text-anchor="middle" font-size="23" font-weight="700" fill="#734399">7</text>
+<rect x="930" y="296" width="90" height="125" rx="4" fill="none" stroke="#734399" stroke-width="2.5"/>
+<polyline points="1032,390 1066,390" fill="none" stroke="#734399" stroke-width="2"  />
+<text x="1075" y="382.83" text-anchor="start" font-size="21" font-weight="700" fill="#734399">Token 9</text>
+<text x="1075" y="408.45" text-anchor="start" font-size="21" font-weight="700" fill="#734399">at position 7</text>
+<polyline points="28,441 1224,441" fill="none" stroke="#C8CDD4" stroke-width="1.5"  />
+<text x="28" y="484.14" text-anchor="start" font-size="21" font-weight="400" fill="#242735">Four initial tokens stay visible. The rolling window drops tokens 4 and 5, closing the gap in position IDs.</text>
+</g>
+</svg>

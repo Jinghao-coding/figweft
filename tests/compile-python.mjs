@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const modules = ["powerpoint-mac-bridge.py", "word_document.py", "wps_preview.py", "pptx_audit.py", "measure_stroke.py"].map((name) => path.join(root, "scripts", name));
+const modules = ["powerpoint-mac-bridge.py", "word_document.py", "wps_preview.py", "pptx_audit.py", "measure_stroke.py", "reference_compare.py", "paper-scene-pptx.py"].map((name) => path.join(root, "scripts", name));
 
 const candidates = [
   { executable: process.env.FIGWEFT_PYTHON, args: [] },

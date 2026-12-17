@@ -19,7 +19,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const output = await fs.mkdtemp(path.join(os.tmpdir(), "drawio-performance-"));
 // Empty fixture bypasses the first-run welcome dialog; every actual drawing
 // object is still created live by the tested graph API operations below.
-const blankPath = path.join(output, "empty-fixture.drawio");
+const blankPath = path.join(await fs.realpath(output), "empty-fixture.drawio");
 const blankRoot = '<mxCell id="0"/><mxCell id="1" parent="0"/>';
 const otherCell = '<mxCell id="other-node" value="Keep this label" vertex="1" parent="1"><mxGeometry x="20" y="20" width="70" height="30" as="geometry"/></mxCell>';
 await fs.writeFile(blankPath, `<mxfile><diagram id="perf" name="Performance verification"><mxGraphModel><root>${blankRoot}</root></mxGraphModel></diagram><diagram id="other-page" name="Appendix"><mxGraphModel><root>${blankRoot}${otherCell}</root></mxGraphModel></diagram></mxfile>`);
@@ -54,7 +54,7 @@ async function call(name, args = {}) {
   if (response.error || response.result?.isError) throw new Error(JSON.stringify(response.error || response.result?.structuredContent));
   return response.result;
 }
-async function initializeTestDocument(targetId) {
+async function testDocument(targetId, save = false) {
   const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
   const target = targets.find((item) => item.id === targetId);
   const socket = new WebSocket(target.webSocketDebuggerUrl);
@@ -73,9 +73,8 @@ async function initializeTestDocument(targetId) {
     socket.send(JSON.stringify({ id: currentId, method, params }));
   });
   try {
-    // App keeps EditorUi in closures rather than on window. Resolve only this
-    // isolated renderer's UI instance through its public prototype, then use the
-    // app's document-loading API to dismiss first-run onboarding.
+    // Only the exact scratch file in the originally bound renderer may be
+    // saved. Never replace it with a newly loaded tab just to dismiss a dialog.
     const prototype = await send("Runtime.evaluate", { expression: "EditorUi.prototype" });
     const instances = await send("Runtime.queryObjects", { prototypeObjectId: prototype.result.objectId });
     const response = await send("Runtime.callFunctionOn", {
@@ -83,21 +82,22 @@ async function initializeTestDocument(targetId) {
       functionDeclaration: `function() {
         const ui = this.find(item => item.editor?.graph === window.__codexDrawioGraph);
         if (!ui) throw new Error('Unable to find the isolated EditorUi instance');
-        return new Promise((resolve, reject) => {
-          ui.readGraphFile((entry, data, stat, name) => {
-            const file = new LocalFile(ui, data, name);
-            file.fileObject = entry;
-            file.stat = stat;
-            ui.fileLoaded(file);
-            ui.hideDialog();
-            resolve({ enabled: ui.editor.graph.isEnabled(), fileLoaded: !!ui.getCurrentFile() });
-          }, reject, ${JSON.stringify(blankPath)}, true);
-        });
+        const file = ui.getCurrentFile();
+        if (!file?.fileObject?.path || file.fileObject.path !== ${JSON.stringify(blankPath)}) {
+          throw new Error("The scratch document changed");
+        }
+        if (${save}) {
+          if (file.savingFile || !file.isEditable()) throw new Error("Cannot save the scratch document");
+          if (file.isModified()) return new Promise((resolve, reject) => file.save(false,
+            () => resolve({ clean: ui.getCurrentFile() === file && !file.isModified() }), reject));
+          return { clean: true };
+        }
+        ui.hideDialog();
+        return { enabled: ui.editor.graph.isEnabled() };
       }`,
     });
     if (response.exceptionDetails) throw new Error(JSON.stringify(response.exceptionDetails));
-    assert.equal(response.result.value.fileLoaded, true);
-    assert.equal(response.result.value.enabled, true);
+    assert.equal(save ? response.result.value.clean : response.result.value.enabled, true);
   } finally { socket.close(); }
 }
 const operations = [
@@ -122,8 +122,7 @@ try {
   launched = Boolean(launch.spawned_process_id);
   assert.ok(launched, "Refuse to test an externally owned session");
   assert.equal(launch.status.graph_ready, true, "A blank diagram must be ready in the isolated profile");
-  // Open the test fixture through the real Desktop file API even on first run.
-  await initializeTestDocument(launch.target.id);
+  await testDocument(launch.target.id);
   const changed = (await fs.readFile(blankPath, "utf8")).replace("</root>", '<mxCell id="disk-cell" vertex="1" parent="1" value="From disk"><mxGeometry x="12" y="10" width="30" height="20" as="geometry"/></mxCell></root>');
   await fs.writeFile(blankPath, changed);
   const reload = await call("drawio_live_reload_from_disk", { file_path: blankPath });
@@ -258,11 +257,18 @@ try {
     summaries[mode] = { wall_ms: Math.round(wallMs * 100) / 100, ...response.structuredContent.execution, objects: inspection.total };
     console.log(`${mode}: ${JSON.stringify(summaries[mode])}`);
   }
+  await testDocument(launch.target.id, true);
   const summary = { executable: resolveDrawioExecutable(), operations: operations.length, results: summaries, inspect_equal: true, graph_xml_equal: true, output };
   await fs.writeFile(path.join(output, "summary.json"), `${JSON.stringify(summary, null, 2)}\n`);
   console.log(`Verified live renderer results: ${output}`);
 } finally {
-  if (launched) await call("drawio_live_close_session", { confirm: true }).catch((error) => console.error(error.message));
-  lines.close();
-  child.kill();
+  try {
+    if (launched) {
+      const result = (await call("drawio_live_close_session", { confirm: true })).structuredContent;
+      assert.equal(result.closed, true, result.reason);
+    }
+  } finally {
+    lines.close();
+    child.kill();
+  }
 }

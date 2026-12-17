@@ -1,12 +1,32 @@
 # FigWeft · 图纬
 
-**Let your AI agent draw scientific figures.** Start with a description and get an editable SVG, draw in **draw.io, WPS Presentation or PowerPoint**, or plot experimental data with **Python and Jupyter**.
+**Let your AI agent draw scientific figures.** Turn a paper PDF, LaTeX source or description into an editable diagram, draw in **draw.io, WPS Presentation or PowerPoint**, or plot experimental data with **Python and Jupyter**.
 
-**English** · [简体中文](README.zh-CN.md)　|　[Try a figure](#try-a-figure) · [Paper gallery](#paper-figures) · [Install](#install) · [User guide](docs/guide.md) · [Release notes](CHANGELOG.md)
+**English** · [简体中文](README.zh-CN.md)　|　[From papers to diagrams](#from-papers-to-diagrams) · [Try a figure](#try-a-figure) · [Recreated figures](#paper-figures) · [Install](#install) · [User guide](docs/guide.md) · [Release notes](CHANGELOG.md)
 
 [![FigWeft beside its editable reconstruction of the SteerVTE architecture. Five scene images sit among the model blocks and conditioning paths.](examples/readme/figweft-cover.png)](examples/paper-figures/neurips26-steervte.png)
 
 *SteerVTE, NeurIPS 2026.* Follow a reference frame through the style encoder, then trace the conditioning path to the diffusion backbone. The five photographic crops are images. The blocks, labels and connections are editable. [Open the draw.io source](examples/paper-figures/neurips26-steervte.drawio?raw=1) · [Download the PowerPoint / WPS deck](examples/paper-figures/paper-figures-editable.pptx?raw=1) · [Paper, Fig. 2](https://arxiv.org/html/2606.23254v2#S3.F2)
+
+## From papers to diagrams
+
+**[New in v0.2.0](https://github.com/Jinghao-coding/figweft/releases/tag/v0.2.0)** · Give your AI assistant a PDF or LaTeX source. It chooses which mechanism to explain, how to draw it, and what the colors mean. FigWeft links each region to passages in the paper and checks the layout before export.
+
+> Read this paper and draw the mechanism that best explains its contribution. Choose the composition and colors yourself, verify the figure against the paper, and export it as a draw.io file and a PowerPoint slide.
+
+These four figures were generated with the same workflow. Select a preview to enlarge it, or open the draw.io or SVG file to edit individual elements.
+
+| **Ring Attention** | **Swin Transformer** |
+| :---: | :---: |
+| [![Ring Attention · A query stays on one host while four KV blocks circulate around the ring.](examples/paper-architecture/model/ring-attention.png)](examples/paper-architecture/model/ring-attention.png) | [![Swin Transformer · One shifted window spans four of the original windows.](examples/paper-architecture/model/swin-transformer.png)](examples/paper-architecture/model/swin-transformer.png) |
+| [Paper, Fig. 2](https://arxiv.org/pdf/2310.01889#page=4) · [draw.io](examples/paper-architecture/model/ring-attention.drawio?raw=1) · [SVG](examples/paper-architecture/model/ring-attention.svg) | [Paper, Fig. 2](https://arxiv.org/pdf/2103.14030#page=2) · [draw.io](examples/paper-architecture/model/swin-transformer.drawio?raw=1) · [SVG](examples/paper-architecture/model/swin-transformer.svg) |
+| **LoRA** | **StreamingLLM** |
+| [![LoRA · Two thin trainable matrices produce an update the same size as the frozen weights.](examples/paper-architecture/model/lora.png)](examples/paper-architecture/model/lora.png) | [![StreamingLLM · The cache retains the initial tokens and maps token 9 to position 7.](examples/paper-architecture/model/streamingllm.png)](examples/paper-architecture/model/streamingllm.png) |
+| [Paper, §4.1](https://arxiv.org/pdf/2106.09685#page=4) · [draw.io](examples/paper-architecture/model/lora.drawio?raw=1) · [SVG](examples/paper-architecture/model/lora.svg) | [Paper, Fig. 4](https://arxiv.org/pdf/2309.17453#page=5) · [draw.io](examples/paper-architecture/model/streamingllm.drawio?raw=1) · [SVG](examples/paper-architecture/model/streamingllm.svg) |
+
+[Download all four slides for PowerPoint or WPS](examples/paper-architecture/model/figures.pptx?raw=1) · [Design a figure from a paper](docs/guide.md#let-the-model-design-the-figure) · [Run tasks in separate background sessions](docs/guide.md#concurrent-background-work)
+
+Each slide keeps the entire diagram together as a single scalable vector graphic.
 
 ## Try a figure
 
@@ -27,6 +47,8 @@ The GPU diagram illustrates prefill/decode disaggregation, as used in DistServe.
 The WPS captures below show the tips changing from medium to large while the lines stay at 1.65 pt. Open the example in WPS or PowerPoint and select any of the four crossing arrows. [Download this slide](examples/readme/smallep-arrowheads.pptx?raw=1) · [Presentation skill](skills/edit-powerpoint-live/SKILL.md)
 
 [![Published reference, editable WPS drawing and magnified arrowhead at the same zoom.](examples/readme/wps-arrowheads.gif)](examples/readme/smallep-arrowheads.pptx?raw=1)
+
+Compare a saved page or slide with a reference image. FigWeft can measure and correct one shape’s position, fill color or line width in a separate editable file. [Compare and correct](docs/guide.md#compare-a-reference-and-correct-one-object)
 
 Prefer **draw.io**? Try “In Ray, rename the Local Scheduler on Node A to Scheduler A and leave Node B alone.” Make the edit on the canvas, or run the Ray notebook to see the before and after images. [Ray source](examples/paper-figures/osdi18-ray.drawio?raw=1) · [draw.io skill](skills/recreate-scientific-figure-in-drawio/SKILL.md) · [Ray notebook](examples/jupyter/edit-ray.ipynb)
 
@@ -66,6 +88,17 @@ codex plugin add figweft@figweft
 For the version in your local checkout, run `codex plugin marketplace add .` from the repository root, then `codex plugin add figweft@figweft`. Start a new Codex chat and select **FigWeft**. For Claude Code, OpenCode, DeepSeek Harness or Antigravity CLI, follow the [client setup guide](docs/guide.md#other-clients).
 
 ## Work from your own paper
+
+Give the agent a PDF or `main.tex` and ask “Draw the system architecture. Follow one request, label what moves between modules and cite each arrow.” The agent reads the design and checks the paths across paragraphs. Choose SVG, draw.io or PPTX.
+
+An agent uses `paper_brief` to read the paper and chooses its own composition and color meanings. FigWeft checks the design and renders it in each format. The commands below use local rules when no model design is supplied. [Example source](examples/paper-architecture/serving.tex) · [PDF and LaTeX guide](docs/guide.md#architecture-diagrams-from-papers)
+
+```sh
+node scripts/figweft.mjs paper audit examples/paper-architecture/serving.tex
+node scripts/figweft.mjs paper architecture examples/paper-architecture/serving.tex --output serving.svg
+```
+
+![In the generated diagram the router checks the cache and sends only uncached tokens to the prefill worker.](examples/paper-architecture/serving.svg)
 
 Attach your method section and figure caption, then name the output you need. For example, “Draw the scheduler, worker pool and task queues in draw.io. Label the messages on each arrow.” For an existing figure, attach the source and describe the region to change. [Design a figure](skills/design-scientific-figure/SKILL.md) · [Reconstruct a reference](skills/recreate-scientific-figure/SKILL.md) · [Review a drawing](skills/audit-scientific-figure/SKILL.md) · [Correct a region](skills/correct-scientific-figure/SKILL.md)
 

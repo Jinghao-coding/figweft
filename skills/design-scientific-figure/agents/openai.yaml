@@ -1,4 +1,4 @@
 interface:
   display_name: "Scientific Figure Designer"
-  short_description: "Draw original diagrams as editable SVG, draw.io or slides"
-  default_prompt: "Use $design-scientific-figure to draw an original diagram from my description and deliver an editable SVG with a rendered preview."
+  short_description: "Turn a paper or brief into an editable architecture diagram"
+  default_prompt: "Use $design-scientific-figure to read the paper with paper_brief, choose the scientific focus, composition and colors, and submit your design for an editable figure. Include a preview and source locations."

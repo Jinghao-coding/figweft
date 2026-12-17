@@ -136,7 +136,7 @@ for (const forbidden of [
 for (const fragment of ["powerpoint_refresh", 'pacingMode = args.pacing_mode || "checkpoint"', "FIGWEFT_DEFER_REFRESH"]) {
   if (!powerpointServer.includes(fragment)) throw new Error(`Checkpoint refresh safeguard is missing: ${fragment}`);
 }
-for (const fragment of ["const OOXML_STATE_DIR =", "presentations\", \"sessions", "let hostPreference =", "let lockedHost = null", "effectiveArgs.host_application = requested", "runOoxmlBridge(\"status\", effectiveArgs)", "No object was dispatched for this operation", "host_preference: hostPreference", "locked_host: lockedHost", "Backend ${backend} cannot control WPS Presentation", "if (inheritedHost) operation.host_application = inheritedHost"]) {
+for (const fragment of ["const OOXML_STATE_DIR =", "presentations\", \"sessions", "let hostPreference =", "let lockedHost = null", "effectiveArgs.host_application = requested", "runOoxmlBridge(\"status\", effectiveArgs, sync)", "No object was dispatched for this operation", "host_preference: hostPreference", "locked_host: lockedHost", "Backend ${backend} cannot control WPS Presentation", "if (inheritedHost) operation.host_application = inheritedHost"]) {
   if (!powerpointServer.includes(fragment)) throw new Error(`PowerPoint/WPS target-application lock safeguard is missing: ${fragment}`);
 }
 const drawioPathSource = await fs.readFile(path.join(pluginRoot, "scripts", "drawio-path.mjs"), "utf8");

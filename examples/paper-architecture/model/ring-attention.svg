@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1320" height="556" viewBox="0 0 1320 556" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" stroke-linejoin="round">
+<title>Ring Attention · One query, four KV blocks</title><desc>Each host keeps its own query block. It accumulates attention while KV blocks move to the next host.</desc>
+<defs><marker id="tip-A94B06-4" viewBox="0 0 12 12" markerWidth="15" markerHeight="15" markerUnits="userSpaceOnUse" orient="auto-start-reverse" refX="11" refY="6"><path d="M0 1L12 6L0 11Z" fill="#A94B06"/></marker><marker id="tip-A94B06-3" viewBox="0 0 12 12" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto-start-reverse" refX="11" refY="6"><path d="M0 1L12 6L0 11Z" fill="#A94B06"/></marker></defs>
+<rect width="100%" height="100%" fill="white"/>
+<g id="region-1" data-evidence="p12 p14 p45"><title>Local queries on four hosts</title>
+<ellipse cx="283" cy="85" rx="58" ry="58" fill="#48418F" stroke="none" stroke-width="2"/>
+<text x="283" y="64.12" text-anchor="middle" font-size="18" font-weight="400" fill="#FFFFFF">Host 1</text>
+<text x="283" y="108.56" text-anchor="middle" font-size="34" font-weight="700" fill="#FFFFFF">Q1</text>
+<ellipse cx="480" cy="278" rx="58" ry="58" fill="#F0EFF9" stroke="#48418F" stroke-width="2"/>
+<text x="480" y="257.12" text-anchor="middle" font-size="18" font-weight="400" fill="#48418F">Host 2</text>
+<text x="480" y="301.56" text-anchor="middle" font-size="34" font-weight="700" fill="#48418F">Q2</text>
+<ellipse cx="283" cy="471" rx="58" ry="58" fill="#F0EFF9" stroke="#48418F" stroke-width="2"/>
+<text x="283" y="450.12" text-anchor="middle" font-size="18" font-weight="400" fill="#48418F">Host 3</text>
+<text x="283" y="494.56" text-anchor="middle" font-size="34" font-weight="700" fill="#48418F">Q3</text>
+<ellipse cx="86" cy="278" rx="58" ry="58" fill="#F0EFF9" stroke="#48418F" stroke-width="2"/>
+<text x="86" y="257.12" text-anchor="middle" font-size="18" font-weight="400" fill="#48418F">Host 4</text>
+<text x="86" y="301.56" text-anchor="middle" font-size="34" font-weight="700" fill="#48418F">Q4</text>
+<text x="283" y="267.68" text-anchor="middle" font-size="27" font-weight="700" fill="#202636">First exchange</text>
+<text x="283" y="306.3" text-anchor="middle" font-size="20" font-weight="400" fill="#51586A">Four-host example</text>
+</g>
+<g id="region-2" data-evidence="p12 p14"><title>Simultaneous neighbor transfers</title>
+<polyline points="327,128 434,233" fill="none" stroke="#A94B06" stroke-width="3.8" marker-end="url(#tip-A94B06-4)" />
+<polyline points="436,321 329,426" fill="none" stroke="#A94B06" stroke-width="3.8" marker-end="url(#tip-A94B06-4)" />
+<polyline points="239,428 132,323" fill="none" stroke="#A94B06" stroke-width="3.8" marker-end="url(#tip-A94B06-4)" />
+<polyline points="130,235 237,130" fill="none" stroke="#A94B06" stroke-width="3.8" marker-end="url(#tip-A94B06-4)" />
+<rect x="384" y="122" width="88" height="39" rx="4" fill="#FFF0D9" stroke="none" stroke-width="2"/>
+<text x="428" y="148.3" text-anchor="middle" font-size="20" font-weight="700" fill="#A94B06">KV 1</text>
+<rect x="384" y="395" width="88" height="39" rx="4" fill="#FFF0D9" stroke="none" stroke-width="2"/>
+<text x="428" y="421.3" text-anchor="middle" font-size="20" font-weight="700" fill="#A94B06">KV 2</text>
+<rect x="94" y="395" width="88" height="39" rx="4" fill="#FFF0D9" stroke="none" stroke-width="2"/>
+<text x="138" y="421.3" text-anchor="middle" font-size="20" font-weight="700" fill="#A94B06">KV 3</text>
+<rect x="94" y="122" width="88" height="39" rx="4" fill="#FFF0D9" stroke="none" stroke-width="2"/>
+<text x="138" y="148.3" text-anchor="middle" font-size="20" font-weight="700" fill="#A94B06">KV 4</text>
+</g>
+<g id="region-3" data-evidence="p12 p14 p45"><title>Host 1 attention sweep</title>
+<polyline points="574,38 574,518" fill="none" stroke="#BFC4D1" stroke-width="1.4"  />
+<text x="614" y="71.06" text-anchor="start" font-size="34" font-weight="700" fill="#202636">Host 1 keeps its query in place</text>
+<text x="614" y="117.14" text-anchor="start" font-size="21" font-weight="400" fill="#51586A">Compute on the current block while the next one arrives.</text>
+<text x="614" y="174.46" text-anchor="start" font-size="19" font-weight="400" fill="#51586A">Step</text>
+<text x="823" y="174.8" text-anchor="middle" font-size="20" font-weight="700" fill="#51586A">1</text>
+<text x="957" y="174.8" text-anchor="middle" font-size="20" font-weight="700" fill="#51586A">2</text>
+<text x="1091" y="174.8" text-anchor="middle" font-size="20" font-weight="700" fill="#51586A">3</text>
+<text x="1225" y="174.8" text-anchor="middle" font-size="20" font-weight="700" fill="#51586A">4</text>
+<text x="614" y="230.14" text-anchor="start" font-size="21" font-weight="700" fill="#48418F">Query</text>
+<rect x="760" y="199" width="528" height="48" rx="4" fill="#48418F" stroke="none" stroke-width="2"/>
+<text x="1024" y="231.16" text-anchor="middle" font-size="24" font-weight="700" fill="#FFFFFF">Q1</text>
+<text x="614" y="297.14" text-anchor="start" font-size="21" font-weight="700" fill="#202636">Attend to</text>
+<rect x="760" y="259" width="126" height="62" rx="4" fill="#F0EFF9" stroke="none" stroke-width="2"/>
+<text x="823" y="297.82" text-anchor="middle" font-size="23" font-weight="700" fill="#48418F">KV 1</text>
+<rect x="894" y="259" width="126" height="62" rx="4" fill="#F0EFF9" stroke="none" stroke-width="2"/>
+<text x="957" y="297.82" text-anchor="middle" font-size="23" font-weight="700" fill="#48418F">KV 4</text>
+<rect x="1028" y="259" width="126" height="62" rx="4" fill="#F0EFF9" stroke="none" stroke-width="2"/>
+<text x="1091" y="297.82" text-anchor="middle" font-size="23" font-weight="700" fill="#48418F">KV 3</text>
+<rect x="1162" y="259" width="126" height="62" rx="4" fill="#F0EFF9" stroke="none" stroke-width="2"/>
+<text x="1225" y="297.82" text-anchor="middle" font-size="23" font-weight="700" fill="#48418F">KV 2</text>
+<polyline points="614,452 1288,452" fill="none" stroke="#BFC4D1" stroke-width="1.4"  />
+<text x="614" y="488.1" text-anchor="start" font-size="20" font-weight="400" fill="#202636">Rescale and accumulate each partial result for Q1.</text>
+<text x="614" y="512.5" text-anchor="start" font-size="20" font-weight="400" fill="#202636">The query stays local throughout the sweep.</text>
+</g>
+<g id="region-4" data-evidence="p12 p14"><title>Receive ahead and reuse on the next step</title>
+<text x="614" y="405.14" text-anchor="start" font-size="21" font-weight="700" fill="#A94B06">Receive</text>
+<rect x="760" y="367" width="126" height="62" rx="4" fill="#FFF0D9" stroke="none" stroke-width="2"/>
+<text x="823" y="405.82" text-anchor="middle" font-size="23" font-weight="700" fill="#A94B06">KV 4</text>
+<rect x="894" y="367" width="126" height="62" rx="4" fill="#FFF0D9" stroke="none" stroke-width="2"/>
+<text x="957" y="405.82" text-anchor="middle" font-size="23" font-weight="700" fill="#A94B06">KV 3</text>
+<rect x="1028" y="367" width="126" height="62" rx="4" fill="#FFF0D9" stroke="none" stroke-width="2"/>
+<text x="1091" y="405.82" text-anchor="middle" font-size="23" font-weight="700" fill="#A94B06">KV 2</text>
+<text x="1225" y="405.82" text-anchor="middle" font-size="23" font-weight="700" fill="#51586A">—</text>
+<polyline points="850,366 850,344 930,344 930,323" fill="none" stroke="#A94B06" stroke-width="2.4" marker-end="url(#tip-A94B06-3)" />
+<polyline points="984,366 984,344 1064,344 1064,323" fill="none" stroke="#A94B06" stroke-width="2.4" marker-end="url(#tip-A94B06-3)" />
+<polyline points="1118,366 1118,344 1198,344 1198,323" fill="none" stroke="#A94B06" stroke-width="2.4" marker-end="url(#tip-A94B06-3)" />
+</g>
+</svg>

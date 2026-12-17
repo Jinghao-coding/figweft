@@ -11,6 +11,8 @@ For complex reconstruction, read [Adaptive reconstruction workflow](../recreate-
 
 ## Select the host backend
 
+Default to an OOXML working copy in the background. For concurrent tasks or uninterrupted work, use a separate `ppt … --isolated NAME` CLI job per task. Keep its name for the complete edit. Inspect and render the saved copy in the background. Skip window activation, WPS previews, application quit and live COM or Office.js handoff in that mode. Report which renderer you used. Use the following desktop options only when the user asks to see the work or edit a live presentation. A request for a PPTX alone calls for background file editing.
+
 A request to redraw a paper figure in WPS or PowerPoint, including “用 WPS 重绘” or “像 draw.io 一样画”, calls for native diagram objects. Use `powerpoint_draw_sequence` to draw module shapes, labels and connectors on a blank slide. Preserve the paper’s scene photographs as separate pictures. On comparison slides use the original crop on the reference side and native objects on the reconstruction side. If the request names just one line in an existing slide, edit that line and preserve the surrounding artwork.
 
 Read widths in points with `powerpoint_inspect` and `include_line_styles=true`. Change a named line using `powerpoint_update_shape` and `line_width`. Reopen a test copy, select an interior label or connector and verify the requested edit after saving. [SmallEP and SteerVTE cases](../../examples/paper-figures/stroke-comparison.json)
@@ -21,10 +23,9 @@ When inspecting a saved PPTX through the OOXML backend, `include_line_styles=tru
 
 Call `powerpoint_status` and `powerpoint_get_capabilities` with `host_application=auto` unless the user explicitly chooses `powerpoint` or `wps`. Apply these backend rules:
 
-- Windows Microsoft PowerPoint: use the live COM backend.
-- macOS Microsoft PowerPoint: prefer `officejs-context-sync` when the FigWeft task pane is connected; every object command must complete `context.sync()` before continuing.
-- macOS Microsoft PowerPoint without a connected task pane: use the isolated native OOXML working copy and label it as a file-backed fallback, not live object-by-object drawing.
-- Windows or macOS WPS Presentation: use the same standard editable PPTX working-copy backend and open it in WPS.
+- Keep `auto` or `ooxml` for background editing. To show this copy in PowerPoint or WPS on request, launch it with `visible=true` outside an isolated session.
+- For live Windows PowerPoint, select `com` with `powerpoint_set_backend` before opening or editing the presentation.
+- For the current Mac PowerPoint deck, confirm the connected task pane belongs to the intended document and select `officejs`. Wait for each `context.sync()`. For a named file use the OOXML backend.
 
 An explicit `host_application` selected by status/capability detection persists for later calls in that MCP session. After the first document mutation, require both `backend_selection.locked` and `backend_selection.locked_host` to match the intended software; the adapter must reject any attempt to switch between PowerPoint and WPS in the same task. Set `FIGWEFT_PPT_HOST=wps` only when a task must also force WPS through the environment. Do not claim COM-style in-memory attachment in file-backed mode. Report `target_application`, `microsoft_powerpoint_used`, `backend`, managed path, and renderer from tool results.
 

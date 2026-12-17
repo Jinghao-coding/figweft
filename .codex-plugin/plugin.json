@@ -1,7 +1,7 @@
 {
   "name": "figweft",
-  "version": "0.1.1",
-  "description": "Let your agent draw an original scientific diagram, edit a figure in draw.io, WPS or PowerPoint, or plot research data with Python and Jupyter.",
+  "version": "0.2.0",
+  "description": "Turn a paper PDF, LaTeX source or brief into an editable diagram. Edit figures in draw.io, WPS or PowerPoint and plot data in Python.",
   "author": {
     "name": "Jinghao-coding",
     "url": "https://github.com/Jinghao-coding"
@@ -11,6 +11,7 @@
   "license": "MIT",
   "keywords": [
     "scientific-illustration",
+    "paper-to-diagram",
     "drawio",
     "powerpoint",
     "wps",
@@ -26,7 +27,7 @@
   "interface": {
     "displayName": "FigWeft",
     "shortDescription": "Draw scientific figures",
-    "longDescription": "Let your agent draw an original scientific diagram, edit a figure in draw.io, WPS or PowerPoint, or plot research data with Python and Jupyter. Use editable SVG for a new diagram, native objects for architecture figures, and Matplotlib for measured data. The Word skill records review decisions in a DOCX worksheet.",
+    "longDescription": "Create an editable architecture diagram from a PDF, LaTeX paper or text brief. Check the source of each arrow by page or source line. Edit figures in draw.io, WPS or PowerPoint, plot data with Python and Jupyter, and record review decisions in Word.",
     "developerName": "Jinghao-coding",
     "category": "Productivity",
     "capabilities": [
@@ -36,7 +37,7 @@
     "websiteURL": "https://github.com/Jinghao-coding/figweft",
     "privacyPolicyURL": "https://github.com/Jinghao-coding/figweft/blob/main/PRIVACY.md",
     "defaultPrompt": [
-      "画一套把 prefill 和 decode 放在不同 GPU 上的推理系统。沿同一个请求画出完整路径，让人看懂两组 GPU 之间传了什么，以及解码时怎样复用 KV 缓存。保存为可编辑 SVG。",
+      "读我提供的 PDF 或 LaTeX 论文，找出核心机制，自主选择构图和配色，给出可编辑图及对应的原文位置。",
       "在 WPS 或 draw.io 重绘这张架构图，让模块、标签和连接符可以单独修改。",
       "读取我的实验数据，在 Jupyter 用 Python 画图并标明单位，保存 PNG 和 SVG。"
     ],

@@ -152,6 +152,55 @@ class WpsBridgeReliabilityTests(unittest.TestCase):
             self.assertFalse(status["connected_to_active_application"])
             self.assertEqual(status["connection_mode"], "file-backed-working-copy")
 
+    def test_background_copies_skip_application_and_window_queries(self):
+        for target, isolated, sync in (("powerpoint", "job", "1"), ("wps", "", "0"), ("auto", "", "0")):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:
+                directory, path, environment = self.managed_session(temporary)
+                with directory, path, environment, \
+                        mock.patch.object(BRIDGE, "_run", side_effect=AssertionError("desktop command")), \
+                        mock.patch.object(BRIDGE, "_main_process_ids", side_effect=AssertionError("process probe")), \
+                        mock.patch.object(BRIDGE, "_document_open_verification", side_effect=AssertionError("window probe")):
+                    os.environ.update(FIGWEFT_ISOLATED_SESSION=isolated, FIGWEFT_POWERPOINT_SYNC=sync, FIGWEFT_DEFER_REFRESH="0")
+                    source = Path(temporary) / "source.pptx"
+                    BRIDGE._new_presentation(source)
+                    opened = BRIDGE.action_launch({"host_application": target, "file_path": str(source), "visible": False})
+                    self.assertIsNone(opened["open_result"])
+                    self.assertFalse(opened["sync_enabled"])
+                    self.assertFalse(opened["microsoft_powerpoint_used"])
+                    self.assertIsNone(opened["main_process_running"])
+                    self.assertIsNone(opened["document_open_verified"])
+                    self.assertFalse(opened["document_open_verification_available"])
+                    self.assertEqual(BRIDGE.action_capabilities({})["detection"]["basis"], ["python-pptx OOXML API"])
+                    state = BRIDGE._state()
+                    state["last_refresh"] = {"open_dispatched": True, "refresh_verified": True}
+                    BRIDGE._write_state(state)
+                    BRIDGE.action_add_shape({"slide_index": 1, "name": "Worker", "left": 10, "top": 10,
+                                             "width": 40, "height": 20})
+                    self.assertEqual(BRIDGE.action_inspect({})["slides"][0]["shapes"][0]["shape_name"], "Worker")
+                    current = BRIDGE.action_status({})
+                    self.assertFalse(current["open_dispatched"])
+                    self.assertIsNone(current["refresh_verified"])
+                    self.assertFalse(BRIDGE.action_new_presentation({"host_application": target})["open_result"]["open_dispatched"])
+                    for action in (BRIDGE.action_activate_slide, BRIDGE.action_close_presentation, BRIDGE.action_quit_application):
+                        with self.assertRaisesRegex(ValueError, "Desktop actions"):
+                            action({"confirm": True, "slide_index": 1})
+
+    def test_hidden_auto_copy_prefers_installed_wps_and_rejects_wrong_refresh(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory, path, environment = self.managed_session(temporary)
+            executable = Path(temporary) / "WPS.app" / "Contents" / "MacOS" / BRIDGE.MAC_HOSTS["wps"]["executable_name"]
+            executable.parent.mkdir(parents=True)
+            executable.touch()
+            with directory, path, environment, mock.patch.object(sys, "platform", "darwin"), \
+                    mock.patch.dict(BRIDGE.MAC_HOSTS["powerpoint"], paths=[]), \
+                    mock.patch.dict(os.environ, WPS_PRESENTATION_PATH=str(executable), POWERPOINT_PRESENTATION_PATH=""), \
+                    mock.patch.object(BRIDGE, "_run", side_effect=AssertionError("desktop command")):
+                result = BRIDGE.action_new_presentation({"host_application": "auto"})
+                self.assertEqual(result["target_application"], "wps")
+                with mock.patch.object(BRIDGE, "_refresh_presentation", side_effect=AssertionError("wrong host")):
+                    with self.assertRaisesRegex(ValueError, "managed by wps"):
+                        BRIDGE.action_refresh({"host_application": "powerpoint"})
+
     def test_windows_wps_refresh_never_claims_powerpoint_or_verified_reload(self):
         with tempfile.NamedTemporaryFile(suffix=".pptx") as presentation:
             file_path = Path(presentation.name)

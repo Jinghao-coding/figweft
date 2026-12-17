@@ -125,6 +125,13 @@ try {
   assert.equal(timeoutCommand.value.command.action, "timeout_probe");
   await assert.rejects(timeoutPromise, /timed out/);
 
+  const waiting = bridge.dispatch("queued", {}, { timeoutMs: 1000 });
+  await new Promise(resolve => setImmediate(resolve));
+  bridge.client.lastSeen = 0;
+  const other = await requestJson(started.port, "POST", "/api/register", bridge.sessionToken, { client_id: "other-deck" });
+  assert.equal(other.status, 409);
+  await assert.rejects(waiting, /timed out/);
+  assert.equal(bridge.status().queued_command_count, 0, "An expired command must never reach a later task pane");
   const heartbeat = await requestJson(started.port, "POST", "/api/heartbeat", bridge.sessionToken, metadata);
   assert.equal(heartbeat.status, 200);
   console.log("Office.js HTTPS bridge assets, registration, long-poll dispatch, acknowledgement, and timeout checks passed.");

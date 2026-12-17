@@ -1,0 +1,456 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1680" height="1050" viewBox="0 0 1680 1050" font-family="Arial, PingFang SC, Microsoft YaHei, sans-serif" stroke-linejoin="round">
+<title>vLLM · 调度与分页式 KV 缓存</title><desc>集中调度器向 GPU 工作进程广播 token ID 和块表。请求 A 映射到物理块 7、1、3，请求 B 映射到 5、2。</desc>
+<defs><marker id="tip-FFFFFF-3" viewBox="0 0 12 12" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto-start-reverse" refX="11" refY="6"><path d="M0 1L12 6L0 11Z" fill="#FFFFFF"/></marker><marker id="tip-47627B-3" viewBox="0 0 12 12" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto-start-reverse" refX="11" refY="6"><path d="M0 1L12 6L0 11Z" fill="#47627B"/></marker><marker id="tip-2263AD-4" viewBox="0 0 12 12" markerWidth="15" markerHeight="15" markerUnits="userSpaceOnUse" orient="auto-start-reverse" refX="11" refY="6"><path d="M0 1L12 6L0 11Z" fill="#2263AD"/></marker><marker id="tip-A54720-4" viewBox="0 0 12 12" markerWidth="15" markerHeight="15" markerUnits="userSpaceOnUse" orient="auto-start-reverse" refX="11" refY="6"><path d="M0 1L12 6L0 11Z" fill="#A54720"/></marker><marker id="tip-142F49-3" viewBox="0 0 12 12" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto-start-reverse" refX="11" refY="6"><path d="M0 1L12 6L0 11Z" fill="#142F49"/></marker><marker id="tip-2263AD-3" viewBox="0 0 12 12" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto-start-reverse" refX="11" refY="6"><path d="M0 1L12 6L0 11Z" fill="#2263AD"/></marker><marker id="tip-A54720-3" viewBox="0 0 12 12" markerWidth="13" markerHeight="13" markerUnits="userSpaceOnUse" orient="auto-start-reverse" refX="11" refY="6"><path d="M0 1L12 6L0 11Z" fill="#A54720"/></marker></defs>
+<rect width="100%" height="100%" fill="white"/>
+<g id="heading" data-evidence=""><title>vLLM</title>
+<text x="46" y="68.98" text-anchor="start" font-size="47" font-weight="700" fill="#142F49">vLLM</text>
+<polyline points="205,34 205,73" fill="none" stroke="#BCCDD9" stroke-width="2"  />
+<text x="233" y="64.88" text-anchor="start" font-size="32" font-weight="700" fill="#142F49">调度与分页式 KV 缓存</text>
+<polyline points="46,101 1634,101" fill="none" stroke="#BCCDD9" stroke-width="1.6"  />
+<text x="1634" y="62.14" text-anchor="end" font-size="21" font-weight="700" fill="#47627B">张量并行示例   /   两个 GPU Worker</text>
+</g>
+<g id="scheduler" data-evidence="p122 p300 p327"><title>集中式调度器与先到先服务队列</title>
+<rect x="46" y="131" width="592" height="364" rx="8" fill="#F3F7FB" stroke="#142F49" stroke-width="2"/>
+<rect x="46" y="131" width="592" height="87" rx="7" fill="#142F49" stroke="none" stroke-width="0"/>
+<rect x="46" y="207" width="592" height="11" rx="0" fill="#142F49" stroke="none" stroke-width="1"/>
+<text x="71" y="182.84" text-anchor="start" font-size="26" font-weight="700" fill="#FFFFFF">集中式调度器</text>
+<text x="284" y="181.46" text-anchor="middle" font-size="19" font-weight="700" fill="#C1DCED">FCFS</text>
+<polyline points="393,154 569,154" fill="none" stroke="#98B7CF" stroke-width="2"  />
+<polyline points="393,196 569,196" fill="none" stroke="#98B7CF" stroke-width="2"  />
+<rect x="400" y="160" width="36" height="30" rx="3" fill="#416383" stroke="none" stroke-width="0"/>
+<text x="418" y="181.46" text-anchor="middle" font-size="19" font-weight="700" fill="#FFFFFF">F</text>
+<rect x="442" y="160" width="36" height="30" rx="3" fill="#416383" stroke="none" stroke-width="0"/>
+<text x="460" y="181.46" text-anchor="middle" font-size="19" font-weight="700" fill="#FFFFFF">E</text>
+<rect x="484" y="160" width="36" height="30" rx="3" fill="#416383" stroke="none" stroke-width="0"/>
+<text x="502" y="181.46" text-anchor="middle" font-size="19" font-weight="700" fill="#FFFFFF">D</text>
+<rect x="526" y="160" width="36" height="30" rx="3" fill="#F6BB50" stroke="none" stroke-width="0"/>
+<text x="544" y="181.46" text-anchor="middle" font-size="19" font-weight="700" fill="#142F49">C</text>
+<polyline points="573,175 606,175" fill="none" stroke="#FFFFFF" stroke-width="2.6" marker-end="url(#tip-FFFFFF-3)" />
+</g>
+<g id="cache-manager" data-evidence="p122 p207 p327"><title>统一管理每个请求的逻辑块与物理块映射</title>
+<text x="72" y="263.16" text-anchor="start" font-size="24" font-weight="700" fill="#142F49">KV 缓存管理器</text>
+<text x="72" y="304.46" text-anchor="start" font-size="19" font-weight="400" fill="#47627B">为每个请求维护块表</text>
+<rect x="368" y="232" width="111" height="24" rx="0" fill="#DCECFD" stroke="none" stroke-width="1"/>
+<text x="423" y="249.78" text-anchor="middle" font-size="17" font-weight="700" fill="#2263AD">块表 A</text>
+<rect x="368" y="256" width="111" height="23" rx="0" fill="#FFFFFF" stroke="#BCCDD9" stroke-width="1"/>
+<polyline points="422,256 422,279" fill="none" stroke="#BCCDD9" stroke-width="1"  />
+<text x="395" y="272.44" text-anchor="middle" font-size="16" font-weight="400" fill="#47627B">L0</text>
+<text x="450" y="272.44" text-anchor="middle" font-size="16" font-weight="700" fill="#2263AD">P7</text>
+<rect x="368" y="279" width="111" height="23" rx="0" fill="#FFFFFF" stroke="#BCCDD9" stroke-width="1"/>
+<polyline points="422,279 422,302" fill="none" stroke="#BCCDD9" stroke-width="1"  />
+<text x="395" y="295.44" text-anchor="middle" font-size="16" font-weight="400" fill="#47627B">L1</text>
+<text x="450" y="295.44" text-anchor="middle" font-size="16" font-weight="700" fill="#2263AD">P1</text>
+<rect x="368" y="302" width="111" height="23" rx="0" fill="#FFFFFF" stroke="#BCCDD9" stroke-width="1"/>
+<polyline points="422,302 422,325" fill="none" stroke="#BCCDD9" stroke-width="1"  />
+<text x="395" y="318.44" text-anchor="middle" font-size="16" font-weight="400" fill="#47627B">L2</text>
+<text x="450" y="318.44" text-anchor="middle" font-size="16" font-weight="700" fill="#2263AD">P3</text>
+<rect x="501" y="232" width="111" height="24" rx="0" fill="#FFE6D6" stroke="none" stroke-width="1"/>
+<text x="556" y="249.78" text-anchor="middle" font-size="17" font-weight="700" fill="#A54720">块表 B</text>
+<rect x="501" y="256" width="111" height="23" rx="0" fill="#FFFFFF" stroke="#BCCDD9" stroke-width="1"/>
+<polyline points="555,256 555,279" fill="none" stroke="#BCCDD9" stroke-width="1"  />
+<text x="528" y="272.44" text-anchor="middle" font-size="16" font-weight="400" fill="#47627B">L0</text>
+<text x="583" y="272.44" text-anchor="middle" font-size="16" font-weight="700" fill="#A54720">P5</text>
+<rect x="501" y="279" width="111" height="23" rx="0" fill="#FFFFFF" stroke="#BCCDD9" stroke-width="1"/>
+<polyline points="555,279 555,302" fill="none" stroke="#BCCDD9" stroke-width="1"  />
+<text x="528" y="295.44" text-anchor="middle" font-size="16" font-weight="400" fill="#47627B">L1</text>
+<text x="583" y="295.44" text-anchor="middle" font-size="16" font-weight="700" fill="#A54720">P2</text>
+<polyline points="342,321 342,343" fill="none" stroke="#47627B" stroke-width="2.4"  />
+<polyline points="342,343 201,343 201,371" fill="none" stroke="#47627B" stroke-width="2.4" marker-end="url(#tip-47627B-3)" />
+<polyline points="342,343 483,343 483,371" fill="none" stroke="#47627B" stroke-width="2.4" marker-end="url(#tip-47627B-3)" />
+</g>
+<g id="cpu-allocator" data-evidence="p296 p207"><title>CPU 块分配器</title>
+<rect x="70" y="374" width="263" height="98" rx="5" fill="#FFFFFF" stroke="#BCCDD9" stroke-width="1.5"/>
+<rect x="85" y="405" width="88" height="36" rx="3" fill="#E6EFF4" stroke="#47627B" stroke-width="1.8"/>
+<rect x="92" y="411" width="14" height="20" rx="2" fill="#47627B" stroke="none" stroke-width="0"/>
+<rect x="112" y="411" width="14" height="20" rx="2" fill="#47627B" stroke="none" stroke-width="0"/>
+<rect x="132" y="411" width="14" height="20" rx="2" fill="#47627B" stroke="none" stroke-width="0"/>
+<rect x="152" y="411" width="14" height="20" rx="2" fill="#47627B" stroke="none" stroke-width="0"/>
+<rect x="93" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="99" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="105" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="111" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="117" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="123" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="129" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="135" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="141" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="147" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="153" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="159" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<text x="249" y="411.46" text-anchor="middle" font-size="19" font-weight="700" fill="#142F49">CPU 块分配器</text>
+<text x="249" y="447.12" text-anchor="middle" font-size="18" font-weight="400" fill="#47627B">管理换出块</text>
+</g>
+<g id="gpu-allocator" data-evidence="p296 p207"><title>GPU 块分配器</title>
+<rect x="351" y="374" width="263" height="98" rx="5" fill="#FFFFFF" stroke="#BCCDD9" stroke-width="1.5"/>
+<rect x="366" y="405" width="88" height="36" rx="3" fill="#DCECFD" stroke="#2263AD" stroke-width="1.8"/>
+<rect x="373" y="411" width="14" height="20" rx="2" fill="#2263AD" stroke="none" stroke-width="0"/>
+<rect x="393" y="411" width="14" height="20" rx="2" fill="#2263AD" stroke="none" stroke-width="0"/>
+<rect x="413" y="411" width="14" height="20" rx="2" fill="#2263AD" stroke="none" stroke-width="0"/>
+<rect x="433" y="411" width="14" height="20" rx="2" fill="#2263AD" stroke="none" stroke-width="0"/>
+<rect x="374" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="380" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="386" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="392" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="398" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="404" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="410" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="416" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="422" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="428" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="434" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<rect x="440" y="435" width="3" height="6" rx="0" fill="#C7953C" stroke="none" stroke-width="1"/>
+<text x="530" y="411.46" text-anchor="middle" font-size="19" font-weight="700" fill="#142F49">GPU 块分配器</text>
+<text x="530" y="447.12" text-anchor="middle" font-size="18" font-weight="400" fill="#47627B">分配显存块</text>
+</g>
+<g id="worker-0" data-evidence="p122 p327"><title>GPU Worker 0</title>
+<rect x="984" y="131" width="650" height="151" rx="8" fill="#F0F6FC" stroke="#85ACCB" stroke-width="2"/>
+<text x="1007" y="167.82" text-anchor="start" font-size="23" font-weight="700" fill="#142F49">Worker 0</text>
+<text x="1611" y="166.12" text-anchor="end" font-size="18" font-weight="400" fill="#47627B">本地存储部分注意力头的 KV</text>
+</g>
+<g id="cache-engine-0" data-evidence="p122 p206 p327"><title>缓存引擎 0</title>
+<rect x="1005" y="187" width="174" height="77" rx="5" fill="#FFFFFF" stroke="#93B2CE" stroke-width="1.5"/>
+<text x="1092" y="215.46" text-anchor="middle" font-size="19" font-weight="700" fill="#2263AD">缓存引擎</text>
+<rect x="1032" y="229" width="25" height="21" rx="3" fill="#DCECFD" stroke="#2263AD" stroke-width="1"/>
+<rect x="1064" y="229" width="25" height="21" rx="3" fill="#DCECFD" stroke="#2263AD" stroke-width="1"/>
+<rect x="1096" y="229" width="25" height="21" rx="3" fill="#FFE6D6" stroke="#A54720" stroke-width="1"/>
+<rect x="1128" y="229" width="25" height="21" rx="3" fill="#DCECFD" stroke="#2263AD" stroke-width="1"/>
+</g>
+<g id="model-shard-0" data-evidence="p327"><title>模型分片 0</title>
+<rect x="1193" y="187" width="187" height="77" rx="5" fill="#FFF6DC" stroke="#E8BF70" stroke-width="1.5"/>
+<polygon points="1207,235 1239,222 1273,235 1241,248" fill="#F6BB50" stroke="#975708" stroke-width="1.6"/>
+<polygon points="1207,225 1239,212 1273,225 1241,238" fill="#F6BB50" stroke="#975708" stroke-width="1.6"/>
+<polygon points="1207,215 1239,202 1273,215 1241,228" fill="#FFDF94" stroke="#975708" stroke-width="1.6"/>
+<polyline points="1215,211.75 1249,224.75" fill="none" stroke="#C18123" stroke-width="1.3"  />
+<polyline points="1247.5,205.25 1215.5,218.25" fill="none" stroke="#C18123" stroke-width="1.3"  />
+<polyline points="1223,208.5 1257,221.5" fill="none" stroke="#C18123" stroke-width="1.3"  />
+<polyline points="1256,208.5 1224,221.5" fill="none" stroke="#C18123" stroke-width="1.3"  />
+<polyline points="1231,205.25 1265,218.25" fill="none" stroke="#C18123" stroke-width="1.3"  />
+<polyline points="1264.5,211.75 1232.5,224.75" fill="none" stroke="#C18123" stroke-width="1.3"  />
+<text x="1324" y="232.12" text-anchor="middle" font-size="18" font-weight="700" fill="#975708">模型分片 0</text>
+</g>
+<g id="worker-gpu-0" data-evidence="p327"><title>GPU 0</title>
+<rect x="1431" y="251" width="110" height="14" rx="2" fill="#D2A055" stroke="#142F49" stroke-width="1.5"/>
+<rect x="1436" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1442" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1448" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1454" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1460" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1466" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1472" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1478" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1484" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1490" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1496" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1502" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1508" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1514" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1520" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1526" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1532" y="255" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1516" y="258" width="5" height="8" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<rect x="1409" y="186" width="198" height="70" rx="7" fill="#203D56" stroke="#142F49" stroke-width="2"/>
+<polygon points="1414,192 1483,192 1500,209 1500,232 1481,250 1414,250" fill="#385571" stroke="none" stroke-width="1"/>
+<polyline points="1404,183 1411,183 1411,260" fill="none" stroke="#809AAE" stroke-width="5"  />
+<rect x="1406" y="200" width="10" height="12" rx="1" fill="#ACBFCA" stroke="#142F49" stroke-width="1"/>
+<rect x="1406" y="225" width="10" height="12" rx="1" fill="#ACBFCA" stroke="#142F49" stroke-width="1"/>
+<ellipse cx="1455" cy="221" rx="29" ry="29" fill="#0D253C" stroke="#9AB4C9" stroke-width="2"/>
+<polygon points="1462,221 1472,224 1477,232 1470,238 1466,228 1462,223" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1460,225 1466,234 1465,244 1455,244 1459,233 1458,227" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1456,228 1455,238 1448,245 1440,239 1450,233 1454,228" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1452,227 1444,234 1434,235 1432,225 1444,227 1450,225" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1448,223 1438,224 1430,218 1435,210 1442,219 1448,221" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1448,219 1440,213 1438,203 1447,199 1447,211 1450,216" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1452,215 1449,205 1453,196 1463,199 1455,208 1454,214" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1456,214 1461,205 1470,201 1475,209 1463,211 1459,215" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1460,217 1470,212 1479,215 1478,225 1468,219 1462,219" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<ellipse cx="1455" cy="221" rx="8" ry="8" fill="#142F49" stroke="#CCDFED" stroke-width="1.6"/>
+<rect x="1509" y="197" width="58" height="5" rx="2" fill="#71CCF8" stroke="none" stroke-width="0"/>
+<rect x="1578" y="196" width="2" height="8" rx="0" fill="#90AABD" stroke="none" stroke-width="1"/>
+<rect x="1583" y="196" width="2" height="8" rx="0" fill="#90AABD" stroke="none" stroke-width="1"/>
+<rect x="1588" y="196" width="2" height="8" rx="0" fill="#90AABD" stroke="none" stroke-width="1"/>
+<rect x="1593" y="196" width="2" height="8" rx="0" fill="#90AABD" stroke="none" stroke-width="1"/>
+<text x="1553" y="230.82" text-anchor="middle" font-size="23" font-weight="700" fill="#FFFFFF">GPU 0</text>
+<polyline points="1509,239 1594,239" fill="none" stroke="#62829B" stroke-width="1.4"  />
+<polyline points="1509,243 1594,243" fill="none" stroke="#62829B" stroke-width="1.4"  />
+<polyline points="1509,247 1594,247" fill="none" stroke="#62829B" stroke-width="1.4"  />
+</g>
+<g id="worker-1" data-evidence="p122 p327"><title>GPU Worker 1</title>
+<rect x="984" y="344" width="650" height="151" rx="8" fill="#F0F6FC" stroke="#85ACCB" stroke-width="2"/>
+<text x="1007" y="380.82" text-anchor="start" font-size="23" font-weight="700" fill="#142F49">Worker 1</text>
+<text x="1611" y="379.12" text-anchor="end" font-size="18" font-weight="400" fill="#47627B">本地存储部分注意力头的 KV</text>
+</g>
+<g id="cache-engine-1" data-evidence="p122 p206 p327"><title>缓存引擎 1</title>
+<rect x="1005" y="400" width="174" height="77" rx="5" fill="#FFFFFF" stroke="#93B2CE" stroke-width="1.5"/>
+<text x="1092" y="428.46" text-anchor="middle" font-size="19" font-weight="700" fill="#2263AD">缓存引擎</text>
+<rect x="1032" y="442" width="25" height="21" rx="3" fill="#DCECFD" stroke="#2263AD" stroke-width="1"/>
+<rect x="1064" y="442" width="25" height="21" rx="3" fill="#DCECFD" stroke="#2263AD" stroke-width="1"/>
+<rect x="1096" y="442" width="25" height="21" rx="3" fill="#FFE6D6" stroke="#A54720" stroke-width="1"/>
+<rect x="1128" y="442" width="25" height="21" rx="3" fill="#DCECFD" stroke="#2263AD" stroke-width="1"/>
+</g>
+<g id="model-shard-1" data-evidence="p327"><title>模型分片 1</title>
+<rect x="1193" y="400" width="187" height="77" rx="5" fill="#FFF6DC" stroke="#E8BF70" stroke-width="1.5"/>
+<polygon points="1207,448 1239,435 1273,448 1241,461" fill="#F6BB50" stroke="#975708" stroke-width="1.6"/>
+<polygon points="1207,438 1239,425 1273,438 1241,451" fill="#F6BB50" stroke="#975708" stroke-width="1.6"/>
+<polygon points="1207,428 1239,415 1273,428 1241,441" fill="#FFDF94" stroke="#975708" stroke-width="1.6"/>
+<polyline points="1215,424.75 1249,437.75" fill="none" stroke="#C18123" stroke-width="1.3"  />
+<polyline points="1247.5,418.25 1215.5,431.25" fill="none" stroke="#C18123" stroke-width="1.3"  />
+<polyline points="1223,421.5 1257,434.5" fill="none" stroke="#C18123" stroke-width="1.3"  />
+<polyline points="1256,421.5 1224,434.5" fill="none" stroke="#C18123" stroke-width="1.3"  />
+<polyline points="1231,418.25 1265,431.25" fill="none" stroke="#C18123" stroke-width="1.3"  />
+<polyline points="1264.5,424.75 1232.5,437.75" fill="none" stroke="#C18123" stroke-width="1.3"  />
+<text x="1324" y="445.12" text-anchor="middle" font-size="18" font-weight="700" fill="#975708">模型分片 1</text>
+</g>
+<g id="worker-gpu-1" data-evidence="p327"><title>GPU 1</title>
+<rect x="1431" y="464" width="110" height="14" rx="2" fill="#D2A055" stroke="#142F49" stroke-width="1.5"/>
+<rect x="1436" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1442" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1448" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1454" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1460" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1466" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1472" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1478" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1484" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1490" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1496" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1502" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1508" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1514" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1520" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1526" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1532" y="468" width="3" height="8" rx="0" fill="#FFE5A2" stroke="none" stroke-width="1"/>
+<rect x="1516" y="471" width="5" height="8" rx="0" fill="#FFFFFF" stroke="none" stroke-width="1"/>
+<rect x="1409" y="399" width="198" height="70" rx="7" fill="#203D56" stroke="#142F49" stroke-width="2"/>
+<polygon points="1414,405 1483,405 1500,422 1500,445 1481,463 1414,463" fill="#385571" stroke="none" stroke-width="1"/>
+<polyline points="1404,396 1411,396 1411,473" fill="none" stroke="#809AAE" stroke-width="5"  />
+<rect x="1406" y="413" width="10" height="12" rx="1" fill="#ACBFCA" stroke="#142F49" stroke-width="1"/>
+<rect x="1406" y="438" width="10" height="12" rx="1" fill="#ACBFCA" stroke="#142F49" stroke-width="1"/>
+<ellipse cx="1455" cy="434" rx="29" ry="29" fill="#0D253C" stroke="#9AB4C9" stroke-width="2"/>
+<polygon points="1462,434 1472,437 1477,445 1470,451 1466,441 1462,436" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1460,438 1466,447 1465,457 1455,457 1459,446 1458,440" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1456,441 1455,451 1448,458 1440,452 1450,446 1454,441" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1452,440 1444,447 1434,448 1432,438 1444,440 1450,438" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1448,436 1438,437 1430,431 1435,423 1442,432 1448,434" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1448,432 1440,426 1438,416 1447,412 1447,424 1450,429" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1452,428 1449,418 1453,409 1463,412 1455,421 1454,427" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1456,427 1461,418 1470,414 1475,422 1463,424 1459,428" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<polygon points="1460,430 1470,425 1479,428 1478,438 1468,432 1462,432" fill="#8EAEC2" stroke="none" stroke-width="1"/>
+<ellipse cx="1455" cy="434" rx="8" ry="8" fill="#142F49" stroke="#CCDFED" stroke-width="1.6"/>
+<rect x="1509" y="410" width="58" height="5" rx="2" fill="#71CCF8" stroke="none" stroke-width="0"/>
+<rect x="1578" y="409" width="2" height="8" rx="0" fill="#90AABD" stroke="none" stroke-width="1"/>
+<rect x="1583" y="409" width="2" height="8" rx="0" fill="#90AABD" stroke="none" stroke-width="1"/>
+<rect x="1588" y="409" width="2" height="8" rx="0" fill="#90AABD" stroke="none" stroke-width="1"/>
+<rect x="1593" y="409" width="2" height="8" rx="0" fill="#90AABD" stroke="none" stroke-width="1"/>
+<text x="1553" y="443.82" text-anchor="middle" font-size="23" font-weight="700" fill="#FFFFFF">GPU 1</text>
+<polyline points="1509,452 1594,452" fill="none" stroke="#62829B" stroke-width="1.4"  />
+<polyline points="1509,456 1594,456" fill="none" stroke="#62829B" stroke-width="1.4"  />
+<polyline points="1509,460 1594,460" fill="none" stroke="#62829B" stroke-width="1.4"  />
+</g>
+<g id="iteration" data-evidence="p327"><title>每轮广播输入与块表，返回采样结果</title>
+<text x="806" y="165.48" text-anchor="middle" font-size="22" font-weight="700" fill="#2263AD">每轮广播</text>
+<text x="806" y="199.8" text-anchor="middle" font-size="20" font-weight="400" fill="#142F49">输入 token ID 和块表</text>
+<polyline points="639,221 981,221" fill="none" stroke="#2263AD" stroke-width="3.2" marker-end="url(#tip-2263AD-4)" />
+<polyline points="938,221 938,417 981,417" fill="none" stroke="#2263AD" stroke-width="3.2" marker-end="url(#tip-2263AD-4)" />
+<ellipse cx="938" cy="221" rx="5" ry="5" fill="#2263AD" stroke="none" stroke-width="1"/>
+<polyline points="983,263 907,263" fill="none" stroke="#FFFFFF" stroke-width="9"  />
+<polyline points="983,263 907,263 907,461 983,461" fill="none" stroke="#A54720" stroke-width="3.2"  />
+<polyline points="907,363 641,363" fill="none" stroke="#A54720" stroke-width="3.2" marker-end="url(#tip-A54720-4)" />
+<ellipse cx="907" cy="363" rx="5" ry="5" fill="#A54720" stroke="none" stroke-width="1"/>
+<text x="773" y="339.8" text-anchor="middle" font-size="20" font-weight="700" fill="#A54720">返回采样 token</text>
+<text x="773" y="419.46" text-anchor="middle" font-size="19" font-weight="400" fill="#47627B">各 GPU 的块映射一致</text>
+<text x="773" y="450.46" text-anchor="middle" font-size="19" font-weight="400" fill="#47627B">各自存储 KV 分片</text>
+<polyline points="1507,285 1507,341" fill="none" stroke="#142F49" stroke-width="2.6" marker-end="url(#tip-142F49-3)" marker-start="url(#tip-142F49-3)" />
+<text x="1474" y="318.46" text-anchor="end" font-size="19" font-weight="700" fill="#142F49">All-reduce 同步中间结果</text>
+</g>
+<g id="legend" data-evidence="p204 p207"><title>分页映射图例</title>
+<polyline points="46,525 1634,525" fill="none" stroke="#BCCDD9" stroke-width="1.5"  />
+<text x="46" y="572.18" text-anchor="start" font-size="27" font-weight="700" fill="#142F49">PagedAttention</text>
+<text x="268" y="570.14" text-anchor="start" font-size="21" font-weight="400" fill="#47627B">本例每块容纳 4 个 token 的 KV</text>
+<rect x="850" y="552" width="33" height="22" rx="0" fill="#F6BB50" stroke="#975708" stroke-width="1.2"/>
+<text x="895" y="569.12" text-anchor="start" font-size="18" font-weight="400" fill="#47627B">新写入</text>
+<rect x="1020" y="552" width="33" height="22" rx="0" fill="#FFFFFF" stroke="#2263AD" stroke-width="1.2"/>
+<polyline points="1030,563 1043,563" fill="none" stroke="#2263AD" stroke-width="1.8"  />
+<text x="1065" y="569.12" text-anchor="start" font-size="18" font-weight="400" fill="#47627B">块内空位</text>
+<rect x="1210" y="552" width="33" height="22" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.2"/>
+<text x="1255" y="569.12" text-anchor="start" font-size="18" font-weight="400" fill="#47627B">空闲块</text>
+<text x="1634" y="569.12" text-anchor="end" font-size="18" font-weight="400" fill="#47627B">4/4 表示该块已满</text>
+</g>
+<g id="physical-blocks" data-evidence="p204 p205 p207 p218"><title>按实际编号排列的 GPU 显存块</title>
+<text x="840" y="625.48" text-anchor="middle" font-size="22" font-weight="700" fill="#142F49">GPU 显存中的物理 KV 块</text>
+<rect x="641" y="647" width="50" height="30" rx="0" fill="#DDE6ED" stroke="none" stroke-width="1"/>
+<text x="666" y="667.78" text-anchor="middle" font-size="17" font-weight="700" fill="#47627B">P0</text>
+<rect x="691" y="647" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="778" y="647" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="865" y="647" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="952" y="647" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="641" y="682" width="50" height="30" rx="0" fill="#2263AD" stroke="none" stroke-width="1"/>
+<text x="666" y="702.78" text-anchor="middle" font-size="17" font-weight="700" fill="#FFFFFF">P1</text>
+<rect x="691" y="682" width="87" height="30" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="734.5" y="702.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">years</text>
+<rect x="778" y="682" width="87" height="30" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="821.5" y="702.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">ago</text>
+<rect x="865" y="682" width="87" height="30" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="908.5" y="702.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">our</text>
+<rect x="952" y="682" width="87" height="30" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="995.5" y="702.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">fathers</text>
+<rect x="641" y="717" width="50" height="30" rx="0" fill="#A54720" stroke="none" stroke-width="1"/>
+<text x="666" y="737.78" text-anchor="middle" font-size="17" font-weight="700" fill="#FFFFFF">P2</text>
+<rect x="691" y="717" width="87" height="30" rx="0" fill="#FFE6D6" stroke="#A54720" stroke-width="1.25"/>
+<text x="734.5" y="737.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">of</text>
+<rect x="778" y="717" width="87" height="30" rx="0" fill="#FFE6D6" stroke="#A54720" stroke-width="1.25"/>
+<text x="821.5" y="737.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">times</text>
+<rect x="865" y="717" width="87" height="30" rx="0" fill="#FFFFFF" stroke="#A54720" stroke-width="1.25"/>
+<polyline points="902.5,732 914.5,732" fill="none" stroke="#A54720" stroke-width="1.8"  />
+<rect x="952" y="717" width="87" height="30" rx="0" fill="#FFFFFF" stroke="#A54720" stroke-width="1.25"/>
+<polyline points="989.5,732 1001.5,732" fill="none" stroke="#A54720" stroke-width="1.8"  />
+<rect x="641" y="752" width="50" height="30" rx="0" fill="#2263AD" stroke="none" stroke-width="1"/>
+<text x="666" y="772.78" text-anchor="middle" font-size="17" font-weight="700" fill="#FFFFFF">P3</text>
+<rect x="691" y="752" width="87" height="30" rx="0" fill="#F6BB50" stroke="#2263AD" stroke-width="1.25"/>
+<text x="734.5" y="772.78" text-anchor="middle" font-size="17" font-weight="700" fill="#142F49">brought</text>
+<rect x="778" y="752" width="87" height="30" rx="0" fill="#FFFFFF" stroke="#2263AD" stroke-width="1.25"/>
+<polyline points="815.5,767 827.5,767" fill="none" stroke="#2263AD" stroke-width="1.8"  />
+<rect x="865" y="752" width="87" height="30" rx="0" fill="#FFFFFF" stroke="#2263AD" stroke-width="1.25"/>
+<polyline points="902.5,767 914.5,767" fill="none" stroke="#2263AD" stroke-width="1.8"  />
+<rect x="952" y="752" width="87" height="30" rx="0" fill="#FFFFFF" stroke="#2263AD" stroke-width="1.25"/>
+<polyline points="989.5,767 1001.5,767" fill="none" stroke="#2263AD" stroke-width="1.8"  />
+<rect x="641" y="787" width="50" height="30" rx="0" fill="#DDE6ED" stroke="none" stroke-width="1"/>
+<text x="666" y="807.78" text-anchor="middle" font-size="17" font-weight="700" fill="#47627B">P4</text>
+<rect x="691" y="787" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="778" y="787" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="865" y="787" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="952" y="787" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="641" y="822" width="50" height="30" rx="0" fill="#A54720" stroke="none" stroke-width="1"/>
+<text x="666" y="842.78" text-anchor="middle" font-size="17" font-weight="700" fill="#FFFFFF">P5</text>
+<rect x="691" y="822" width="87" height="30" rx="0" fill="#FFE6D6" stroke="#A54720" stroke-width="1.25"/>
+<text x="734.5" y="842.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">It</text>
+<rect x="778" y="822" width="87" height="30" rx="0" fill="#FFE6D6" stroke="#A54720" stroke-width="1.25"/>
+<text x="821.5" y="842.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">was</text>
+<rect x="865" y="822" width="87" height="30" rx="0" fill="#FFE6D6" stroke="#A54720" stroke-width="1.25"/>
+<text x="908.5" y="842.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">the</text>
+<rect x="952" y="822" width="87" height="30" rx="0" fill="#FFE6D6" stroke="#A54720" stroke-width="1.25"/>
+<text x="995.5" y="842.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">best</text>
+<rect x="641" y="857" width="50" height="30" rx="0" fill="#DDE6ED" stroke="none" stroke-width="1"/>
+<text x="666" y="877.78" text-anchor="middle" font-size="17" font-weight="700" fill="#47627B">P6</text>
+<rect x="691" y="857" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="778" y="857" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="865" y="857" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="952" y="857" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="641" y="892" width="50" height="30" rx="0" fill="#2263AD" stroke="none" stroke-width="1"/>
+<text x="666" y="912.78" text-anchor="middle" font-size="17" font-weight="700" fill="#FFFFFF">P7</text>
+<rect x="691" y="892" width="87" height="30" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="734.5" y="912.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">Four</text>
+<rect x="778" y="892" width="87" height="30" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="821.5" y="912.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">score</text>
+<rect x="865" y="892" width="87" height="30" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="908.5" y="912.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">and</text>
+<rect x="952" y="892" width="87" height="30" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="995.5" y="912.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">seven</text>
+<rect x="641" y="927" width="50" height="30" rx="0" fill="#DDE6ED" stroke="none" stroke-width="1"/>
+<text x="666" y="947.78" text-anchor="middle" font-size="17" font-weight="700" fill="#47627B">P8</text>
+<rect x="691" y="927" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="778" y="927" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="865" y="927" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+<rect x="952" y="927" width="87" height="30" rx="0" fill="#ECF1F5" stroke="#BCCDD9" stroke-width="1.25"/>
+</g>
+<g id="request-A" data-evidence="p204 p205 p215 p218"><title>请求 A 的逻辑块与块表</title>
+<text x="46" y="631.16" text-anchor="start" font-size="24" font-weight="700" fill="#2263AD">请求 A</text>
+<text x="159" y="630.46" text-anchor="start" font-size="19" font-weight="400" fill="#47627B">9 个 token</text>
+<rect x="46" y="657" width="352" height="44" rx="0" fill="#DCECFD" stroke="none" stroke-width="1"/>
+<text x="222" y="685.46" text-anchor="middle" font-size="19" font-weight="700" fill="#2263AD">逻辑 KV 块</text>
+<rect x="406" y="657" width="132" height="44" rx="0" fill="#142F49" stroke="none" stroke-width="1"/>
+<text x="472" y="685.46" text-anchor="middle" font-size="19" font-weight="700" fill="#FFFFFF">块表</text>
+<text x="66" y="734.12" text-anchor="middle" font-size="18" font-weight="700" fill="#2263AD">L0</text>
+<rect x="90" y="707" width="77" height="42" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="128.5" y="733.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">Four</text>
+<rect x="167" y="707" width="77" height="42" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="205.5" y="733.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">score</text>
+<rect x="244" y="707" width="77" height="42" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="282.5" y="733.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">and</text>
+<rect x="321" y="707" width="77" height="42" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="359.5" y="733.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">seven</text>
+<rect x="406" y="707" width="132" height="42" rx="0" fill="#F0F5F8" stroke="none" stroke-width="1"/>
+<text x="439" y="734.12" text-anchor="middle" font-size="18" font-weight="400" fill="#47627B">4/4</text>
+<text x="505" y="734.46" text-anchor="middle" font-size="19" font-weight="700" fill="#2263AD">P7</text>
+<polyline points="472,716 472,740" fill="none" stroke="#BCCDD9" stroke-width="1.3"  />
+<text x="66" y="788.12" text-anchor="middle" font-size="18" font-weight="700" fill="#2263AD">L1</text>
+<rect x="90" y="761" width="77" height="42" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="128.5" y="787.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">years</text>
+<rect x="167" y="761" width="77" height="42" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="205.5" y="787.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">ago</text>
+<rect x="244" y="761" width="77" height="42" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="282.5" y="787.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">our</text>
+<rect x="321" y="761" width="77" height="42" rx="0" fill="#DCECFD" stroke="#2263AD" stroke-width="1.25"/>
+<text x="359.5" y="787.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">fathers</text>
+<rect x="406" y="761" width="132" height="42" rx="0" fill="#F0F5F8" stroke="none" stroke-width="1"/>
+<text x="439" y="788.12" text-anchor="middle" font-size="18" font-weight="400" fill="#47627B">4/4</text>
+<text x="505" y="788.46" text-anchor="middle" font-size="19" font-weight="700" fill="#2263AD">P1</text>
+<polyline points="472,770 472,794" fill="none" stroke="#BCCDD9" stroke-width="1.3"  />
+<text x="66" y="842.12" text-anchor="middle" font-size="18" font-weight="700" fill="#2263AD">L2</text>
+<rect x="90" y="815" width="77" height="42" rx="0" fill="#F6BB50" stroke="#2263AD" stroke-width="1.25"/>
+<text x="128.5" y="841.78" text-anchor="middle" font-size="17" font-weight="700" fill="#142F49">brought</text>
+<rect x="167" y="815" width="77" height="42" rx="0" fill="#FFFFFF" stroke="#2263AD" stroke-width="1.25"/>
+<polyline points="199.5,836 211.5,836" fill="none" stroke="#2263AD" stroke-width="1.8"  />
+<rect x="244" y="815" width="77" height="42" rx="0" fill="#FFFFFF" stroke="#2263AD" stroke-width="1.25"/>
+<polyline points="276.5,836 288.5,836" fill="none" stroke="#2263AD" stroke-width="1.8"  />
+<rect x="321" y="815" width="77" height="42" rx="0" fill="#FFFFFF" stroke="#2263AD" stroke-width="1.25"/>
+<polyline points="353.5,836 365.5,836" fill="none" stroke="#2263AD" stroke-width="1.8"  />
+<rect x="406" y="815" width="132" height="42" rx="0" fill="#F0F5F8" stroke="none" stroke-width="1"/>
+<text x="439" y="842.12" text-anchor="middle" font-size="18" font-weight="400" fill="#47627B">1/4</text>
+<text x="505" y="842.46" text-anchor="middle" font-size="19" font-weight="700" fill="#2263AD">P3</text>
+<polyline points="472,824 472,848" fill="none" stroke="#BCCDD9" stroke-width="1.3"  />
+<polyline points="542,728 555,728 619,907 638,907" fill="none" stroke="#FFFFFF" stroke-width="8"  />
+<polyline points="542,728 555,728 619,907 638,907" fill="none" stroke="#2263AD" stroke-width="2.45" marker-end="url(#tip-2263AD-3)" />
+<polyline points="542,782 555,782 619,697 638,697" fill="none" stroke="#FFFFFF" stroke-width="8"  />
+<polyline points="542,782 555,782 619,697 638,697" fill="none" stroke="#2263AD" stroke-width="2.45" marker-end="url(#tip-2263AD-3)" />
+<polyline points="542,836 555,836 619,767 638,767" fill="none" stroke="#FFFFFF" stroke-width="8"  />
+<polyline points="542,836 555,836 619,767 638,767" fill="none" stroke="#2263AD" stroke-width="2.45" marker-end="url(#tip-2263AD-3)" />
+<text x="46" y="912.8" text-anchor="start" font-size="20" font-weight="700" fill="#2263AD">L1 填满后，分配 P3 存放 brought 的 KV。</text>
+<text x="46" y="948.12" text-anchor="start" font-size="18" font-weight="400" fill="#47627B">P3 已用 1 个槽位，剩下 3 个可继续写入。</text>
+</g>
+<g id="request-B" data-evidence="p204 p205 p215 p218"><title>请求 B 的逻辑块与块表</title>
+<text x="1142" y="631.16" text-anchor="start" font-size="24" font-weight="700" fill="#A54720">请求 B</text>
+<text x="1255" y="630.46" text-anchor="start" font-size="19" font-weight="400" fill="#47627B">6 个 token</text>
+<rect x="1274" y="657" width="352" height="44" rx="0" fill="#FFE6D6" stroke="none" stroke-width="1"/>
+<text x="1450" y="685.46" text-anchor="middle" font-size="19" font-weight="700" fill="#A54720">逻辑 KV 块</text>
+<rect x="1142" y="657" width="132" height="44" rx="0" fill="#142F49" stroke="none" stroke-width="1"/>
+<text x="1208" y="685.46" text-anchor="middle" font-size="19" font-weight="700" fill="#FFFFFF">块表</text>
+<text x="1294" y="734.12" text-anchor="middle" font-size="18" font-weight="700" fill="#A54720">L0</text>
+<rect x="1318" y="707" width="77" height="42" rx="0" fill="#FFE6D6" stroke="#A54720" stroke-width="1.25"/>
+<text x="1356.5" y="733.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">It</text>
+<rect x="1395" y="707" width="77" height="42" rx="0" fill="#FFE6D6" stroke="#A54720" stroke-width="1.25"/>
+<text x="1433.5" y="733.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">was</text>
+<rect x="1472" y="707" width="77" height="42" rx="0" fill="#FFE6D6" stroke="#A54720" stroke-width="1.25"/>
+<text x="1510.5" y="733.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">the</text>
+<rect x="1549" y="707" width="77" height="42" rx="0" fill="#FFE6D6" stroke="#A54720" stroke-width="1.25"/>
+<text x="1587.5" y="733.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">best</text>
+<rect x="1142" y="707" width="132" height="42" rx="0" fill="#F0F5F8" stroke="none" stroke-width="1"/>
+<text x="1241" y="734.12" text-anchor="middle" font-size="18" font-weight="400" fill="#47627B">4/4</text>
+<text x="1175" y="734.46" text-anchor="middle" font-size="19" font-weight="700" fill="#A54720">P5</text>
+<polyline points="1208,716 1208,740" fill="none" stroke="#BCCDD9" stroke-width="1.3"  />
+<text x="1294" y="788.12" text-anchor="middle" font-size="18" font-weight="700" fill="#A54720">L1</text>
+<rect x="1318" y="761" width="77" height="42" rx="0" fill="#FFE6D6" stroke="#A54720" stroke-width="1.25"/>
+<text x="1356.5" y="787.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">of</text>
+<rect x="1395" y="761" width="77" height="42" rx="0" fill="#FFE6D6" stroke="#A54720" stroke-width="1.25"/>
+<text x="1433.5" y="787.78" text-anchor="middle" font-size="17" font-weight="400" fill="#142F49">times</text>
+<rect x="1472" y="761" width="77" height="42" rx="0" fill="#FFFFFF" stroke="#A54720" stroke-width="1.25"/>
+<polyline points="1504.5,782 1516.5,782" fill="none" stroke="#A54720" stroke-width="1.8"  />
+<rect x="1549" y="761" width="77" height="42" rx="0" fill="#FFFFFF" stroke="#A54720" stroke-width="1.25"/>
+<polyline points="1581.5,782 1593.5,782" fill="none" stroke="#A54720" stroke-width="1.8"  />
+<rect x="1142" y="761" width="132" height="42" rx="0" fill="#F0F5F8" stroke="none" stroke-width="1"/>
+<text x="1241" y="788.12" text-anchor="middle" font-size="18" font-weight="400" fill="#47627B">2/4</text>
+<text x="1175" y="788.46" text-anchor="middle" font-size="19" font-weight="700" fill="#A54720">P2</text>
+<polyline points="1208,770 1208,794" fill="none" stroke="#BCCDD9" stroke-width="1.3"  />
+<polyline points="1138,728 1125,728 1061,837 1042,837" fill="none" stroke="#FFFFFF" stroke-width="8"  />
+<polyline points="1138,728 1125,728 1061,837 1042,837" fill="none" stroke="#A54720" stroke-width="2.45" marker-end="url(#tip-A54720-3)" />
+<polyline points="1138,782 1125,782 1061,732 1042,732" fill="none" stroke="#FFFFFF" stroke-width="8"  />
+<polyline points="1138,782 1125,782 1061,732 1042,732" fill="none" stroke="#A54720" stroke-width="2.45" marker-end="url(#tip-A54720-3)" />
+<text x="1142" y="871.8" text-anchor="start" font-size="20" font-weight="700" fill="#A54720">逻辑相邻，物理位置可以分散。</text>
+<text x="1142" y="911.12" text-anchor="start" font-size="18" font-weight="400" fill="#47627B">L0 和 L1 分别映射到 P5 和 P2。</text>
+<text x="1142" y="948.12" text-anchor="start" font-size="18" font-weight="400" fill="#47627B">两请求在同一显存池中占用不同的块。</text>
+</g>
+<g id="source" data-evidence=""><title>图例与出处</title>
+<polyline points="46,984 1634,984" fill="none" stroke="#BCCDD9" stroke-width="1.5"  />
+<text x="46" y="1022.12" text-anchor="start" font-size="18" font-weight="400" fill="#47627B">显存格中的单词表示对应 token 的 KV。P0、P4、P6 和 P8 尚未分配。</text>
+<text x="1634" y="1022.12" text-anchor="end" font-size="18" font-weight="700" fill="#47627B">vLLM   /   SOSP 2023    ·    Figs. 4, 6–7, §4.6</text>
+</g>
+</svg>

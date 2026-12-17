@@ -335,6 +335,8 @@ class SourceExportTest(unittest.TestCase):
         self.assertEqual(shapes[1].text, "图表 A")
 
         preview = self.call("ppt", "refresh", dict(args, preview_copy=True))
+        self.assertFalse(preview["open_dispatched"])
+        self.assertFalse(preview["sync_enabled"])
         snapshot = Path(preview["file_path"])
         working = Path(preview["working_path"])
         self.assertNotEqual(snapshot, working)

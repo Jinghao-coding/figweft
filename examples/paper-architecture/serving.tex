@@ -1,0 +1,24 @@
+\documentclass[11pt]{article}
+\title{Split Serving with a Shared Prefix Cache}
+\author{}
+\date{}
+\begin{document}
+\maketitle
+\begin{abstract}
+We separate prompt processing from token generation. Reusing a cached
+prefix reduces the amount of work required to handle repeated prompts.
+\end{abstract}
+
+\section{System design}
+The gateway forwards requests to the router.
+The router sends prefix keys to the cache manager.
+The cache manager returns matching blocks to the router.
+
+The router dispatches uncached tokens to the prefill worker.
+The prefill worker sends KV blocks to the decode worker.
+The router sends cached blocks to the decode worker.
+The decode worker streams tokens to the client.
+
+\section{Evaluation}
+We report time to first token and the output rate per request.
+\end{document}

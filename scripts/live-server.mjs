@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { configureServerSession, sessionTools, checkBackgroundTool } from "./session-scope.mjs";
 import { createInterface } from "node:readline";
 import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
@@ -12,10 +13,10 @@ import net from "node:net";
 import { drawioInstallHint, resolveDrawioExecutable } from "./drawio-path.mjs";
 import { planReconstruction, reconstructionPlanTool } from "./adaptive-planner.mjs";
 
+configureServerSession();
 const SERVER_NAME = "figweft-drawio";
-const SERVER_VERSION = "0.1.1";
+const SERVER_VERSION = "0.2.0";
 const DRAWIO = resolveDrawioExecutable();
-const DEFAULT_PORT = Number(process.env.FIGWEFT_DRAWIO_PORT || process.env.DRAWIO_LIVE_PORT || 9343);
 const PROFILE_ROOT = process.env.DRAWIO_LIVE_PROFILE || path.join(os.homedir(), ".codex", "figweft", "drawio");
 const SUPPORTED_PROTOCOLS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
 const BASELINE_SHAPES = [
@@ -45,7 +46,7 @@ const BASELINE_SHAPE_STYLES = {
 const live = {
   process: null,
   cdp: null,
-  port: DEFAULT_PORT,
+  port: null,
   target: null,
   stepDelayMs: 0,
   cdpCalls: 0,
@@ -103,14 +104,14 @@ const tools = [
   {
     name: "drawio_live_launch",
     description:
-      "Launch or connect to a visible draw.io desktop window with a localhost-only debugging channel. Shapes added through the live tools appear immediately on screen. This does not pre-generate a diagram file.",
+      "Launch a dedicated draw.io window or resume this session’s recorded editor. A new editor uses a private profile and a free local port. Shapes appear on the live canvas.",
     inputSchema: {
       type: "object",
       properties: {
         file_path: { type: "string", description: "Optional existing .drawio file to open visibly." },
-        port: { type: "integer", minimum: 1024, maximum: 65535, default: 9343 },
+        port: { type: "integer", minimum: 1024, maximum: 65535, description: "Explicit port for a dedicated editor. Omit to allocate an independent window." },
         step_delay_ms: { type: "integer", minimum: 0, maximum: 10000, default: 0, description: "Optional per-object playback delay. Zero is the fast default; positive values retain paced drawing." },
-        maximize: { type: "boolean", default: true },
+        maximize: { type: "boolean", default: false },
         include_screenshot: { type: "boolean", default: true },
       },
       additionalProperties: false,
@@ -551,7 +552,7 @@ const tools = [
   },
   {
     name: "drawio_live_close_session",
-    description: "Close only the draw.io process launched by this MCP server. Refuses to close an externally connected user session and requires confirm=true.",
+    description: "With confirm=true, close only a verified clean editor launched by this server. Check closed and reason. Pending edits, other windows or an unconfirmed process exit leave closed=false.",
     inputSchema: {
       type: "object",
       required: ["confirm"],
@@ -695,9 +696,10 @@ async function jsonEndpoint(port, endpoint) {
   return response.json();
 }
 
-async function findTarget(port) {
+async function findTarget(port, expectedId) {
   const targets = await jsonEndpoint(port, "/json/list");
   const pages = targets.filter((target) => target.type === "page" && target.webSocketDebuggerUrl);
+  if (expectedId) return pages.find(target => target.id === expectedId) || null;
   return pages.find((target) => /draw\.io|diagrams\.net/i.test(`${target.title} ${target.url}`)) || null;
 }
 
@@ -710,11 +712,33 @@ async function canListen(port) {
   });
 }
 
-async function findAvailablePort(startPort) {
-  for (let port = startPort; port < Math.min(65535, startPort + 100); port += 1) {
-    if (await canListen(port)) return port;
-  }
-  throw new Error(`No free localhost port found near ${startPort}.`);
+async function privatePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+// A new CLI process may resume only its own recorded target, never the first
+// editor listening on a shared port. MCP sessions retain this binding in memory.
+async function previousEditor() {
+  if (live.target) return { port: live.port, id: live.target.id, file: live.file, document: live.document };
+  const state = process.env.FIGWEFT_LIVE_STATE;
+  if (!state) return null;
+  try { return JSON.parse(await fs.readFile(state, "utf8")); }
+  catch (error) { if (error.code !== "ENOENT") throw error; }
+  return null;
+}
+
+async function verifyCanvas() {
+  if (live.file === undefined) return;
+  const state = await currentDocument(callCdp);
+  if (!live.document || state.document_id !== live.document || (state.file_path || null) !== live.file) throw new Error("The active draw.io document changed. Re-select the original file.");
+  return state;
 }
 
 async function waitForTarget(port, timeoutMs = 25000) {
@@ -740,14 +764,19 @@ async function connectTarget(target) {
   live.target = target;
   await callCdp("Runtime.enable");
   await callCdp("Page.enable");
-  await callCdp("Page.bringToFront").catch(() => {});
   await sleep(300);
   await recoverGraphReference().catch(() => false);
 }
 
 async function ensureConnected() {
   if (live.cdp?.ws?.readyState === WebSocket.OPEN) return;
-  const target = await waitForTarget(live.port, 5000);
+  const saved = await previousEditor();
+  if (!saved) throw new Error("Launch a dedicated draw.io editor before using live tools.");
+  const target = await findTarget(saved.port, saved.id);
+  if (!target) throw new Error("The session's draw.io window is no longer available.");
+  live.port = saved.port;
+  live.file = saved.file;
+  live.document = saved.document;
   await connectTarget(target);
 }
 
@@ -923,16 +952,16 @@ async function getCapabilities(args = {}) {
       basis: connected ? ["FigWeft tool catalog", "live draw.io renderer registry"] : ["FigWeft tool catalog"],
     },
     host: { platform: process.platform, executable: DRAWIO.executable, executable_source: DRAWIO.source, connected, graph_ready: connected ? Boolean((await liveStatus()).graph_ready) : false },
-    native_object_families: nativeObjectFamilies,
-    baseline_shapes: BASELINE_SHAPES.map((plugin_name) => ({ plugin_name, mcp_available: true })),
+    native_object_families: process.env.FIGWEFT_ISOLATED_SESSION ? [] : nativeObjectFamilies,
+    baseline_shapes: BASELINE_SHAPES.map((plugin_name) => ({ plugin_name, mcp_available: !process.env.FIGWEFT_ISOLATED_SESSION })),
     ...(args.include_registered_shapes === false ? {} : { registered_shapes: registry.shapes }),
     ...(args.include_registered_shapes === false ? {} : { registered_stencils: registry.stencils }),
     ...(args.include_registered_markers === false ? {} : { registered_markers: registry.markers }),
     ...(args.include_registered_edge_styles === false ? {} : { registered_edge_styles: registry.edge_styles, registered_perimeters: registry.perimeters }),
     mcp_coverage: {
       server_version: SERVER_VERSION,
-      tool_count: tools.length,
-      tools: tools.map((tool) => tool.name).sort(),
+      tool_count: sessionTools(tools).length,
+      tools: sessionTools(tools).map((tool) => tool.name).sort(),
       native_first_policy: "Use editable graph cells or editable composites for every reconstructable semantic object. Every image must be one atomic irreducible raster unit with a decomposition note and must pass drawio_live_audit_figure.",
     },
   };
@@ -2266,19 +2295,37 @@ async function drawSequence(args) {
   return { value: { operations_applied: results.length, results, execution: executionStats(), ...(screenshotError ? { screenshot_error: screenshotError, screenshot_recovery: "Drawing completed. Retry drawio_live_screenshot without replaying the drawing operations; visual review is still required." } : {}) }, imageData };
 }
 
+async function waitForDocument(needsPath) {
+  // The debugging endpoint appears before the Electron editor loads its file.
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (await recoverGraphReference().catch(() => false)) {
+      const state = await currentDocument(callCdp).catch(() => null);
+      if (state?.document_id && (!needsPath || state.file_path)) return state;
+    }
+    await sleep(200);
+  }
+  throw new Error("The editor did not finish loading the requested document.");
+}
+
 async function launchLive(args) {
-  live.port = args.port || DEFAULT_PORT;
+  const explicitPort = args.port || Number(process.env.FIGWEFT_DRAWIO_PORT || process.env.DRAWIO_LIVE_PORT || 0);
+  const saved = await previousEditor();
+  if (saved && explicitPort && explicitPort !== saved.port && live.target) {
+    throw new Error("This session is already bound to a different window.");
+  }
   live.stepDelayMs = args.step_delay_ms ?? 0;
-  let target = null;
-  try { target = await findTarget(live.port); } catch {}
+  let target;
+  if (saved && (!explicitPort || explicitPort === saved.port)) {
+    target = await findTarget(saved.port, saved.id).catch(() => null);
+    if (target) live.port = saved.port;
+    else if (live.target) throw new Error("The original draw.io window is gone. Start a new session.");
+  }
   const reusedTarget = Boolean(target);
   if (!target) {
-    if (!(await canListen(live.port))) {
-      if (args.port) throw new Error(`Port ${live.port} is already in use by a non-draw.io process.`);
-      live.port = await findAvailablePort(live.port + 1);
-    }
-    const profileDir = process.env.DRAWIO_LIVE_PROFILE || path.join(PROFILE_ROOT, String(live.port));
-    await fs.mkdir(profileDir, { recursive: true });
+    live.port = explicitPort || await privatePort();
+    if (!(await canListen(live.port))) throw new Error("This port belongs to another session. Choose a free port.");
+    await fs.mkdir(PROFILE_ROOT, { recursive: true });
+    const profileDir = await fs.mkdtemp(path.join(PROFILE_ROOT, "editor-"));
     const argv = [
       `--remote-debugging-address=127.0.0.1`,
       `--remote-debugging-port=${live.port}`,
@@ -2294,23 +2341,35 @@ async function launchLive(args) {
     target = await waitForTarget(live.port);
   }
   await connectTarget(target);
-  if (args.file_path && reusedTarget) {
-    const state = await currentDocument(callCdp);
+  const state = await waitForDocument(Boolean(args.file_path));
+  if (reusedTarget && (saved.document !== state.document_id || saved.file !== (state.file_path || null))) throw new Error("The recorded editor changed documents.");
+  if (args.file_path) {
     if (!state.file_path || await fs.realpath(state.file_path) !== await fs.realpath(args.file_path)) {
       throw new Error("The connected window has a different file open. Select the requested document or use a separate port.");
     }
   }
-  if (args.maximize !== false) {
+  live.file = state.file_path || null;
+  live.document = state.document_id;
+  if (process.env.FIGWEFT_LIVE_STATE) {
+    await atomicWrite(process.env.FIGWEFT_LIVE_STATE, JSON.stringify({ port: live.port, id: target.id, file: live.file, document: live.document }), true);
+  }
+  if (args.maximize === true) {
     try {
       const result = await callCdp("Browser.getWindowForTarget", { targetId: target.id });
       await callCdp("Browser.setWindowBounds", { windowId: result.windowId, bounds: { windowState: "maximized" } });
     } catch {}
   }
-  await sleep(1000);
   return { connected: true, port: live.port, drawio: DRAWIO, spawned_process_id: live.process?.pid || null, target: { id: target.id, title: target.title, url: target.url }, step_delay_ms: live.stepDelayMs, status: await liveStatus() };
 }
 
 async function handleTool(name, args = {}) {
+  checkBackgroundTool(name, args);
+  if (!["drawio_live_get_capabilities", "drawio_live_plan_reconstruction", "drawio_live_launch",
+        "drawio_live_close_session"].includes(name)) {
+    await ensureConnected();
+    if (live.target && live.file === undefined) throw new Error("The draw.io window was never verified.");
+    await verifyCanvas();
+  }
   switch (name) {
     case "drawio_live_reload_from_disk":
       await ensureConnected();
@@ -2469,16 +2528,28 @@ async function handleTool(name, args = {}) {
     case "drawio_live_close_session": {
       if (args.confirm !== true) throw new Error("confirm=true is required to close a draw.io session.");
       if (!live.process) throw new Error("This MCP server did not launch the connected draw.io process and will not close an external user session.");
-      const spawnedProcess = live.process;
-      const processId = spawnedProcess.pid;
-      try { live.cdp?.ws?.close(); } catch {}
-      const exited = new Promise((resolve) => spawnedProcess.once("exit", () => resolve(true)));
-      const closed = spawnedProcess.kill();
-      const exitedWithinTimeout = await Promise.race([exited, sleep(5000).then(() => false)]);
-      live.process = null;
-      live.cdp = null;
-      live.target = null;
-      return { value: { closed, exited: exitedWithinTimeout, process_id: processId, scope: "MCP-launched draw.io process only" } };
+      const child = live.process;
+      const result = { closed: false, exited: false, process_id: child.pid, scope: "MCP-launched draw.io process only" };
+      if (child.exitCode === null && child.signalCode === null) {
+        await ensureConnected();
+        const state = await verifyCanvas();
+        if (state?.modified !== false || state.saving) return { value: { ...result, reason: "unsaved_or_unverified" } };
+        const pages = (await jsonEndpoint(live.port, "/json/list")).filter(item => item.type === "page");
+        if (pages.length !== 1 || pages[0].id !== live.target.id) {
+          return { value: { ...result, reason: "other_windows_present" } };
+        }
+        const exited = await new Promise(resolve => {
+          const done = success => { clearTimeout(timer); child.off("exit", finished); resolve(success); };
+          const finished = () => done(true);
+          const timer = setTimeout(() => done(false), 5000);
+          child.once("exit", finished);
+          if (!child.kill()) done(false);
+        });
+        if (!exited) return { value: { ...result, reason: "exit_not_confirmed" } };
+      }
+      live.cdp?.ws?.close();
+      Object.assign(live, { process: null, cdp: null, target: null, file: undefined, document: undefined });
+      return { value: { ...result, closed: true, exited: true } };
     }
     default:
       throw new Error(`Unknown tool: ${name}`);
@@ -2493,11 +2564,13 @@ async function handleMessage(message) {
       protocolVersion: SUPPORTED_PROTOCOLS.has(requested) ? requested : "2025-06-18",
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-      instructions: "Control only draw.io's own graph API. Use bounded draw_sequence batches with zero artificial delay by default; preserve object detail and review structure plus renderer at logical checkpoints. Use drawio_live_plan_reconstruction only for uncertain modules, with fresh model observations and feedback. Call drawio_live_get_capabilities before reconstruction, keep every reconstructable item editable, require every picture to be one atomic irreducible raster unit, and run drawio_live_audit_figure plus a renderer screenshot at coherent checkpoints and on the final whole canvas. Use exact alignment/distribution, table layout, text-fit, line-clearance, and routing tools before declaring a gate passed. Never use OS-level mouse, keyboard, or screen control. Save a .drawio snapshot only after live drawing.",
+      instructions: process.env.FIGWEFT_ISOLATED_SESSION
+        ? "This isolated session offers planning only. Use FigWeft file tools for background diagram edits. Do not launch a desktop editor."
+        : "Use live drawing only when the user requests a desktop session. Control only draw.io's own graph API. Use bounded draw_sequence batches with zero artificial delay by default; preserve object detail and review structure plus renderer at logical checkpoints. Use drawio_live_plan_reconstruction only for uncertain modules, with fresh model observations and feedback. Call drawio_live_get_capabilities before reconstruction, keep every reconstructable item editable, require every picture to be one atomic irreducible raster unit, and run drawio_live_audit_figure plus a renderer screenshot at coherent checkpoints and on the final whole canvas. Use exact alignment/distribution, table layout, text-fit, line-clearance, and routing tools before declaring a gate passed. Never use OS-level mouse, keyboard, or screen control. Save a .drawio snapshot only after live drawing.",
     });
   }
   if (method === "ping") return rpcResult(id, {});
-  if (method === "tools/list") return rpcResult(id, { tools });
+  if (method === "tools/list") return rpcResult(id, { tools: sessionTools(tools) });
   if (method === "tools/call") {
     try {
       const result = await handleTool(params?.name, await checkFileArgs(params?.arguments || {}));

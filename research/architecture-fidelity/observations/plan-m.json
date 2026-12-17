@@ -1,0 +1,338 @@
+{
+  "mapreduce": [
+    {
+      "source": "Map workers",
+      "target": "Master",
+      "label": "Report local disk locations and sizes of partitioned regions",
+      "evidence": [
+        "p55",
+        "p59"
+      ]
+    },
+    {
+      "source": "Master",
+      "target": "Reduce worker",
+      "label": "Forward region locations and sizes for this partition",
+      "evidence": [
+        "p55",
+        "p56",
+        "p59"
+      ]
+    },
+    {
+      "source": "Reduce worker",
+      "target": "Map workers",
+      "label": "Issue RPCs to read this partition from local disks",
+      "evidence": [
+        "p56"
+      ]
+    },
+    {
+      "source": "Map workers",
+      "target": "Reduce worker",
+      "label": "Return intermediate key/value pairs from local disks",
+      "evidence": [
+        "p54",
+        "p55",
+        "p56"
+      ]
+    }
+  ],
+  "gfs": [
+    {
+      "source": "GFS client",
+      "target": "GFS master",
+      "label": "Request replica locations by file name and chunk index",
+      "evidence": [
+        "p22",
+        "p36"
+      ]
+    },
+    {
+      "source": "GFS master",
+      "target": "GFS client",
+      "label": "Return the chunk handle and replica locations",
+      "evidence": [
+        "p26",
+        "p36"
+      ]
+    },
+    {
+      "source": "GFS client",
+      "target": "GFS chunkserver",
+      "label": "Request bytes from one replica by chunk handle and byte range",
+      "evidence": [
+        "p29",
+        "p31",
+        "p36"
+      ]
+    }
+  ],
+  "ray": [
+    {
+      "source": "Driver or worker",
+      "target": "Local scheduler",
+      "label": "Submit the new task first on the originating node",
+      "evidence": [
+        "p98",
+        "p112"
+      ]
+    },
+    {
+      "source": "Local scheduler",
+      "target": "Local worker",
+      "label": "Dispatch if inputs are ready, resources fit and no overload",
+      "evidence": [
+        "p98",
+        "p117"
+      ]
+    }
+  ],
+  "distserve": [
+    {
+      "source": "Incoming requests",
+      "target": "Controller",
+      "label": "Receive requests in arrival order (FCFS)",
+      "evidence": [
+        "p107",
+        "p108",
+        "p109"
+      ]
+    },
+    {
+      "source": "Controller",
+      "target": "Prefill instance",
+      "label": "Dispatch the prompt to the shortest queue",
+      "evidence": [
+        "p107"
+      ]
+    },
+    {
+      "source": "Controller",
+      "target": "Decoding instance",
+      "label": "After prefill, send request to least loaded instance for decoding",
+      "evidence": [
+        "p107"
+      ]
+    },
+    {
+      "source": "Decoding instance",
+      "target": "Prefill instance",
+      "label": "Request the KV cache on demand",
+      "evidence": [
+        "p107"
+      ]
+    },
+    {
+      "source": "Prefill instance",
+      "target": "Decoding instance",
+      "label": "Transfer the requested KV cache for decoding steps",
+      "evidence": [
+        "p106",
+        "p107",
+        "p123"
+      ]
+    }
+  ],
+  "orca": [
+    {
+      "source": "Engine master",
+      "target": "Worker 1 controller",
+      "label": "Send current tokens and the batch control message",
+      "evidence": [
+        "p162",
+        "p165"
+      ]
+    },
+    {
+      "source": "Worker 1 controller",
+      "target": "Worker 2 controller",
+      "label": "Forward the control message without waiting for GPU kernels",
+      "evidence": [
+        "p165",
+        "p166"
+      ]
+    },
+    {
+      "source": "Worker 2 controller",
+      "target": "Engine master",
+      "label": "After GPU kernels finish, return one output token per request",
+      "evidence": [
+        "p165"
+      ]
+    }
+  ],
+  "memcache": [
+    {
+      "source": "Web server",
+      "target": "Memcache",
+      "label": "get k",
+      "evidence": [
+        "p11",
+        "p21"
+      ]
+    },
+    {
+      "source": "Memcache",
+      "target": "Web server",
+      "label": "Report a cache miss for k",
+      "evidence": [
+        "p21",
+        "p25"
+      ]
+    },
+    {
+      "source": "Web server",
+      "target": "Database",
+      "label": "On a miss, issue SELECT to fetch the data",
+      "evidence": [
+        "p16",
+        "p21"
+      ]
+    },
+    {
+      "source": "Database",
+      "target": "Web server",
+      "label": "Return value v",
+      "evidence": [
+        "p17",
+        "p21"
+      ]
+    },
+    {
+      "source": "Web server",
+      "target": "Memcache",
+      "label": "Populate the cache with set (k, v)",
+      "evidence": [
+        "p17",
+        "p21"
+      ]
+    }
+  ],
+  "raft": [
+    {
+      "source": "Candidate",
+      "target": "Leader",
+      "label": "Win votes from a majority of the full cluster in the same term",
+      "evidence": [
+        "p81"
+      ]
+    },
+    {
+      "source": "Candidate",
+      "target": "Follower",
+      "label": "Receive AppendEntries with term >= current term",
+      "evidence": [
+        "p81"
+      ]
+    },
+    {
+      "source": "Candidate",
+      "target": "Candidate in next term",
+      "label": "On timeout without a winner, increment term and retry RequestVote",
+      "evidence": [
+        "p81",
+        "p82"
+      ]
+    }
+  ],
+  "vllm": [
+    {
+      "source": "Physical block 1",
+      "target": "Physical block 3",
+      "label": "Copy prompt KV for A1 and reduce block 1's refcount from 2 to 1",
+      "evidence": [
+        "p280"
+      ]
+    },
+    {
+      "source": "Sample A1",
+      "target": "Physical block 3",
+      "label": "Append new KV for logical block 1 to the private copy",
+      "evidence": [
+        "p280"
+      ]
+    },
+    {
+      "source": "Sample A2",
+      "target": "Physical block 1",
+      "label": "Append new KV for logical block 1 directly at refcount 1",
+      "evidence": [
+        "p280"
+      ]
+    }
+  ],
+  "clockwork": [
+    {
+      "source": "LOAD executor",
+      "target": "PageCache",
+      "label": "Request pages for model weights",
+      "evidence": [
+        "p163",
+        "p164"
+      ]
+    },
+    {
+      "source": "PageCache",
+      "target": "LOAD executor",
+      "label": "Supply free pages when available",
+      "evidence": [
+        "p164"
+      ]
+    },
+    {
+      "source": "LOAD executor",
+      "target": "Acquired pages",
+      "label": "Copy model weights into the acquired pages",
+      "evidence": [
+        "p164"
+      ]
+    },
+    {
+      "source": "LOAD executor",
+      "target": "Abort",
+      "label": "Abort LOAD if no pages are available",
+      "evidence": [
+        "p164"
+      ]
+    }
+  ],
+  "switch": [
+    {
+      "source": "Router",
+      "target": "Selected expert",
+      "label": "Route the token to the expert with highest router probability",
+      "evidence": [
+        "p83"
+      ]
+    },
+    {
+      "source": "Selected expert",
+      "target": "Feedforward computation",
+      "label": "Process the token if a slot is available",
+      "evidence": [
+        "p64",
+        "p76",
+        "p83"
+      ]
+    },
+    {
+      "source": "Selected expert",
+      "target": "Residual connection",
+      "label": "On overflow, skip expert computation for this token",
+      "evidence": [
+        "p83",
+        "p84",
+        "p85"
+      ]
+    },
+    {
+      "source": "Residual connection",
+      "target": "Next layer",
+      "label": "Pass the token representation directly",
+      "evidence": [
+        "p85"
+      ]
+    }
+  ]
+}

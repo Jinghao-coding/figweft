@@ -25,4 +25,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install "python-pptx>=1.0,<2"
+      - name: Enable PDF extraction tests
+        if: runner.os == 'Linux'
+        run: command -v pdftotext || (sudo apt-get update && sudo apt-get install -y poppler-utils)
       - run: node --run test

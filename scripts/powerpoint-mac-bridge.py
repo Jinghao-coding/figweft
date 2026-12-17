@@ -31,6 +31,7 @@ import sys
 import tempfile
 import time
 import uuid
+from zipfile import ZipFile
 
 import pptx_audit
 import wps_preview
@@ -176,7 +177,7 @@ def _mac_host_candidates(host_name: str) -> list[Path]:
     if configured:
         raw_candidates.append(Path(configured))
     raw_candidates.extend(definition["paths"])
-    if shutil.which("mdfind"):
+    if _desktop_sync_enabled() and shutil.which("mdfind"):
         query = f"kMDItemCFBundleIdentifier == '{definition['bundle_id']}'"
         discovered = _run(["mdfind", query], check=False, timeout=15)
         raw_candidates.extend(Path(line) for line in discovered.stdout.splitlines() if line.strip())
@@ -221,16 +222,29 @@ def _mac_host_descriptor(host_name: str) -> dict:
     }
 
 
+def _desktop_sync_enabled() -> bool:
+    return not os.environ.get("FIGWEFT_ISOLATED_SESSION") and os.environ.get("FIGWEFT_POWERPOINT_SYNC") != "0"
+
+
+def _require_desktop_sync() -> None:
+    if not _desktop_sync_enabled():
+        raise ValueError("Desktop actions are unavailable with FIGWEFT_POWERPOINT_SYNC=0 or an isolated session.")
+
+
 def _available_hosts() -> dict[str, dict]:
+    # Resolve auto even for a hidden copy, without launching an application or
+    # asking a running editor about the user's open presentations.
     if sys.platform == "darwin":
         return {key: _mac_host_descriptor(key) for key in MAC_HOSTS}
     if sys.platform == "win32":
         wps = next((item for item in _windows_wps_candidates() if item.is_file()), None)
         powerpoint_installed = False
-        powershell = shutil.which("powershell.exe") or shutil.which("powershell")
-        if powershell:
-            probe = _run([powershell, "-NoProfile", "-Command", "if (Test-Path 'Registry::HKEY_CLASSES_ROOT\\PowerPoint.Application\\CLSID') { 'yes' }"], check=False)
-            powerpoint_installed = "yes" in probe.stdout.lower()
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, r"PowerPoint.Application\CLSID"):
+                powerpoint_installed = True
+        except (OSError, ImportError):
+            pass
         return {
             "powerpoint": {"installed": powerpoint_installed, "path": None, "bundle_id": None, "executable_path": None, "version": ""},
             "wps": {"installed": wps is not None, "path": str(wps) if wps else None, "bundle_id": None, "executable_path": str(wps) if wps else None, "version": ""},
@@ -283,7 +297,8 @@ def _write_state(state: dict) -> None:
 
 
 def _run(command: list[str], *, check: bool = True, timeout: int = 120) -> subprocess.CompletedProcess:
-    return subprocess.run(command, check=check, capture_output=True, text=True, timeout=timeout)
+    flags = 0 if _desktop_sync_enabled() else getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return subprocess.run(command, check=check, capture_output=True, text=True, timeout=timeout, creationflags=flags)
 
 
 def _osascript(source: str, *arguments: str, check: bool = False) -> str:
@@ -469,8 +484,8 @@ def _dispatch_macos_open(file_path: Path, host: dict, focus_policy: str) -> dict
 def _presentation_host_info(args: dict | None = None, state: dict | None = None) -> dict:
     available = _available_hosts()
     host_name, host = _select_host(args, state, available)
-    installed = bool(host["installed"])
-    process_ids = _main_process_ids(host_name, host)
+    sync = _desktop_sync_enabled()
+    process_ids = _main_process_ids(host_name, host) if sync else []
     presentation_count = None
     if process_ids and sys.platform == "darwin" and host_name == "powerpoint":
         count_text = _osascript('tell application "Microsoft PowerPoint" to get count of presentations')
@@ -483,16 +498,17 @@ def _presentation_host_info(args: dict | None = None, state: dict | None = None)
         "backend": "python-pptx-ooxml+application-reload",
         "host_application": host_name,
         "target_application": host_name,
-        "microsoft_powerpoint_used": host_name == "powerpoint",
+        "sync_enabled": sync,
+        "microsoft_powerpoint_used": sync and host_name == "powerpoint",
         "available_hosts": available,
         "application_path": host.get("path"),
         "application_bundle_id": host.get("bundle_id"),
         "application_executable_path": host.get("executable_path"),
-        "installed": installed,
-        "wps_installed": bool(available["wps"]["installed"]),
+        "installed": host["installed"],
+        "wps_installed": available["wps"]["installed"],
         "application_version": host.get("version", ""),
-        "running_processes": len(process_ids),
-        "main_process_running": bool(process_ids),
+        "running_processes": len(process_ids) if sync else None,
+        "main_process_running": bool(process_ids) if sync else None,
         "process_ids": process_ids,
         "active_application_process_id": process_ids[0] if process_ids else 0,
         "presentation_count": presentation_count,
@@ -502,12 +518,13 @@ def _presentation_host_info(args: dict | None = None, state: dict | None = None)
 def _refresh_presentation(file_path: Path, state: dict | None = None, *, focus_policy: str | None = None, host_application: str | None = None) -> dict:
     focus_policy = focus_policy or _focus_policy()
     host_name, host = _select_host({"host_application": host_application} if host_application else None, state=state)
+    sync = _desktop_sync_enabled()
     result = {
         "target_application": host_name,
-        "microsoft_powerpoint_used": host_name == "powerpoint",
+        "microsoft_powerpoint_used": sync and host_name == "powerpoint",
         "file_path": str(file_path),
         "focus_policy": focus_policy,
-        "sync_enabled": os.environ.get("FIGWEFT_POWERPOINT_SYNC", "1") != "0",
+        "sync_enabled": sync,
         "open_dispatched": False,
         "dispatch_method": None,
         "dispatch_return_code": None,
@@ -515,8 +532,8 @@ def _refresh_presentation(file_path: Path, state: dict | None = None, *, focus_p
         "document_open_verified": None,
         "refresh_verified": None,
     }
-    if os.environ.get("FIGWEFT_POWERPOINT_SYNC", "1") == "0":
-        result["dispatch_error"] = "Application synchronization is disabled by FIGWEFT_POWERPOINT_SYNC=0."
+    if not sync:
+        result["note"] = "Application synchronization is disabled for this session."
         if state is not None:
             state["last_refresh"] = result
             state["refresh_pending"] = True
@@ -698,7 +715,7 @@ def _save(prs: Presentation, state: dict, path: Path, *, refresh: bool = True) -
     state["refresh_pending"] = True
     _write_state(state)
     deferred = os.environ.get("FIGWEFT_DEFER_REFRESH", "0") == "1"
-    if refresh and not deferred:
+    if refresh and not deferred and _desktop_sync_enabled():
         _refresh_presentation(path, state)
 
 
@@ -1060,8 +1077,13 @@ def action_status(args: dict) -> dict:
     host = _presentation_host_info(args, state)
     path = Path(state["path"]) if state.get("path") else None
     managed_file_exists = bool(path and path.exists())
-    document_open_verified = _document_open_verification(path, host["process_ids"], host["host_application"]) if managed_file_exists else False
-    last_refresh = state.get("last_refresh") or {}
+    sync = _desktop_sync_enabled()
+    document_open_verified = None
+    if sync:
+        document_open_verified = _document_open_verification(path, host["process_ids"], host["host_application"]) if managed_file_exists else False
+    # A foreground run may have previously opened the same working copy.
+    # Its previous refresh remains history, not a live acknowledgement.
+    last_refresh = (state.get("last_refresh") or {}) if sync else {}
     return {
         **host,
         "connected_to_active_application": False,
@@ -1079,12 +1101,17 @@ def action_status(args: dict) -> dict:
         "read_only": bool(state.get("read_only", False)),
         "native_editable_output": True,
         "focus_policy": _focus_policy(),
-        "live_semantics": "editable file-backed OOXML; object mutations update the managed PPTX, and application refresh is dispatched only at explicit or sequence checkpoints",
+        "live_semantics": ("Editable OOXML working copy. Refresh requests are sent at explicit or sequence checkpoints."
+                           if sync else "Editable OOXML working copy. Desktop synchronization and window checks are disabled."),
     }
 
 
 def action_capabilities(args: dict) -> dict:
     host = action_status(args)
+    basis = ["python-pptx OOXML API"]
+    if host["sync_enabled"]:
+        basis.extend(["application bundle or executable discovery", "exact main-process matching",
+                      "open-file verification where the operating system exposes it"])
     supported = {
         "text_box": "Shapes.add_textbox",
         "auto_shape": "Shapes.add_shape",
@@ -1106,7 +1133,7 @@ def action_capabilities(args: dict) -> dict:
             "read_only": True,
             "launched_powerpoint": False,
             "active_deck_modified": False,
-            "basis": ["python-pptx OOXML API", "application bundle or executable discovery", "exact main-process matching", "open-file verification where the operating system exposes it"],
+            "basis": basis,
         },
         "host": host,
         "native_object_families": [
@@ -1183,7 +1210,7 @@ def action_new_presentation(args: dict) -> dict:
         "backend": "python-pptx-ooxml+application-reload",
         "host_application": host_name,
         "target_application": host_name,
-        "microsoft_powerpoint_used": host_name == "powerpoint",
+        "microsoft_powerpoint_used": refresh_result["microsoft_powerpoint_used"],
         "open_result": refresh_result,
         "active_presentation": refresh_result["document_open_verified"] is True,
     }
@@ -1317,6 +1344,7 @@ def action_add_slide(args: dict) -> dict:
 
 
 def action_activate_slide(args: dict) -> dict:
+    _require_desktop_sync()
     state, path = _require_path(False)
     index = int(args["slide_index"])
     prs = Presentation(path)
@@ -1335,8 +1363,14 @@ def action_activate_slide(args: dict) -> dict:
 
 def action_refresh(args: dict) -> dict:
     state, path = _require_path(False)
+    requested = args.get("host_application")
+    saved = state.get("host_application")
+    if requested in ("powerpoint", "wps") and saved in ("powerpoint", "wps") and requested != saved:
+        raise ValueError(f"This presentation is managed by {saved}. Launch a separate copy for {requested}.")
     policy = args.get("focus_policy") or _focus_policy()
     if args.get("preview_copy"):
+        # A snapshot is useful with synchronization disabled too. The shared
+        # refresh path returns without dispatching an application in that case.
         host, _ = _select_host(state=state)
         if host == "wps":
             result = wps_preview.open_preview(
@@ -2479,7 +2513,7 @@ def _render_pdf(source: Path, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="figweft-pdf-") as tmp:
         tmp_path = Path(tmp)
-        _run([_find_binary("soffice"), "--headless", "--convert-to", "pdf", "--outdir", str(tmp_path), str(source)], timeout=180)
+        _run([_find_binary("soffice"), "-env:UserInstallation=" + (tmp_path / "profile").as_uri(), "--headless", "--convert-to", "pdf", "--outdir", str(tmp_path), str(source)], timeout=180)
         generated = tmp_path / f"{source.stem}.pdf"
         if not generated.exists():
             candidates = list(tmp_path.glob("*.pdf"))
@@ -2523,8 +2557,7 @@ def action_verify_wps_slide(args: dict) -> dict:
     state, path = _require_path(False)
     if state.get("host_application") == "powerpoint":
         raise ValueError("Open the presentation with host_application=wps before verifying a WPS slide.")
-    if os.environ.get("FIGWEFT_POWERPOINT_SYNC") == "0":
-        raise ValueError("WPS verification requires application synchronization. FIGWEFT_POWERPOINT_SYNC=0 disables it.")
+    _require_desktop_sync()
     return wps_preview.verify_slide(
         STATE_DIR, path, args["slide_index"], args["output_path"],
         open_in_wps=lambda preview: _refresh_presentation(preview, focus_policy=_focus_policy(), host_application="wps"),
@@ -2532,8 +2565,143 @@ def action_verify_wps_slide(args: dict) -> dict:
     )
 
 
+def _reference_patch(prs, slide, args: dict) -> dict:
+    """Apply one measured change without sending a command to the live host."""
+    shape = _shape(slide, args, include_children=True)
+    change = args["proposal"]
+    mode = change["mode"]
+    scale = args["width"] / prs.slide_width.pt
+    result = {"shape_name": shape.name, "shape_id": shape.shape_id, "mode": mode}
+    if mode == "position":
+        if (shape._element.getparent().tag == qn("p:grpSp") or shape._element.tag != qn("p:sp")
+                or _attached_routes(slide, [shape])):
+            raise ValueError("Position correction requires a free top-level shape without attached connectors.")
+        before = {"left": shape.left.pt, "top": shape.top.pt}
+        shape.left += _pt(change["dx_px"] / scale)
+        shape.top += _pt(change["dy_px"] / scale)
+        if min(shape.left, shape.top) < 0 or shape.left + shape.width > prs.slide_width or shape.top + shape.height > prs.slide_height:
+            raise ValueError("The measured move would put the object outside the slide.")
+        result.update(unit="pt", before=before, after={"left": shape.left.pt, "top": shape.top.pt})
+    elif mode == "fill_color":
+        fills = shape._element.xpath("./p:spPr/a:solidFill/a:srgbClr")
+        if shape._element.tag != qn("p:sp") or not fills or len(fills[0]):
+            raise ValueError("Fill correction requires an opaque RGB shape fill.")
+        result.update(before="#" + fills[0].get("val"), after=change["color"])
+        fills[0].set("val", change["color"][1:])
+    elif mode == "line_width":
+        width = change.get("calibrated_width", round(change["width_px"] / scale, 3))
+        if shape._element.tag != qn("p:cxnSp") or not 0 < width <= 50:
+            raise ValueError("Select a native line or connector with a measured width up to 50 pt.")
+        style = _line_style(shape, _theme_lines(slide)) or {}
+        result.update(unit="pt", before=style.get("line_width"), after=width)
+        _set_line(shape, {"line_width": width})
+    else:
+        raise ValueError("Unsupported correction mode.")
+    return result
+
+
+def _paper_presentation(layout: dict) -> dict:
+    """Build one figure-sized slide in memory, independent of live presentation state."""
+    prs = Presentation()
+    longest = max(layout["width"], layout["height"])
+    # Keep the figure legible on larger diagrams within Office's 55-inch limit.
+    scale = min(1.5, 3960 / longest, max(0.75, 960 / longest))
+    prs.slide_width = Pt(max(72, layout["width"] * scale))
+    prs.slide_height = Pt(max(72, layout["height"] * scale))
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    shapes = slide.shapes
+    nodes = {node["id"]: node for node in layout["nodes"]}
+
+    def bounds(box):
+        return [Pt(scale * box[key]) for key in ("x", "y", "width", "height")]
+
+    def label(shape, box, size, color, bold):
+        _set_text(shape, "\n".join(box["lines"]), {
+            "font_name": "Arial", "font_size": size * scale, "font_color": color, "bold": bold,
+            "vertical_alignment": "middle", "alignment": "center", "text_autofit": "none",
+            "margin_left": 0, "margin_right": 0, "margin_top": 0, "margin_bottom": 0, "word_wrap": False,
+        })
+
+    def site(node, point):
+        x, y = point["x"] - node["x"], point["y"] - node["y"]
+        w, h = node["width"], node["height"]
+        return {(w/2, 0): 1, (w, h/2): 2, (w/2, h): 3, (0, h/2): 4}.get((x, y))
+
+    def card(node, name, size):
+        shape = shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, *bounds(node))
+        shape.name = name
+        shape.adjustments[0] = node.get("radius", 6) / min(node["width"], node["height"])
+        _set_fill(shape, node["fill"])
+        _set_line(shape, {"line_color": node["stroke"], "line_width": 1.6 * scale})
+        label(shape, node, size, node["text"], True)
+        return shape
+
+    if layout.get("header"):
+        card(layout["header"], "condition", 14)
+    components = {key: card(node, "node-" + key, 17) for key, node in nodes.items()}
+
+    for index, edge in enumerate(layout["edges"], 1):
+        points = edge["points"]
+        coords = [(Pt(p["x"] * scale), Pt(p["y"] * scale)) for p in points]
+        a, b = edge["source"], edge["target"]
+        start, end = site(nodes[a], points[0]), site(nodes[b], points[-1])
+        if len(coords) > 2:
+            # Office renderers reroute bent connectors. Use one editable open
+            # path for the entire bend, preserving its ports and label position.
+            path = shapes.build_freeform(*coords[0])
+            path.add_line_segments(coords[1:], close=False)
+            line = path.convert_to_shape()
+            line.fill.background()
+            line._element.xpath("./p:spPr/a:custGeom/a:pathLst/a:path")[0].set("fill", "none")
+        else:
+            line = shapes.add_connector(MSO_CONNECTOR.STRAIGHT, *coords[0], *coords[-1])
+            if start and end:
+                _bind_connector(line, components[a], start, components[b], end)
+        line.name = f"flow-{index}"
+        _set_line(line, {"line_color": edge["color"], "line_width": 2 * scale,
+                         "line_dash": "dash" if edge.get("feedback") else "solid"})
+        _set_arrow(line, {}, "triangle")
+    for index, edge in enumerate(layout["edges"], 1):
+        if "labelBox" in edge:
+            box = edge["labelBox"]
+            shape = shapes.add_textbox(*bounds(box))
+            shape.name = f"label-{index}"
+            _set_fill(shape, "#FFFFFF")
+            label(shape, box, 13, edge["text"], False)
+    for effect in slide._element.xpath(".//p:style/a:effectRef"):
+        effect.set("idx", "0")
+    stream = io.BytesIO()
+    prs.save(stream)
+    return {"pptx": base64.b64encode(stream.getvalue()).decode("ascii")}
+
+
+def _render_reference_copy(args: dict) -> dict:
+    """Render a scratch input or candidate; preserve all unrelated PPTX parts."""
+    source = Path(args["input_path"])
+    patch = None
+    if "proposal" in args:
+        prs = Presentation(source)
+        slide = _slide(prs, args["slide_index"])
+        patch = _reference_patch(prs, slide, args)
+        destination = Path(args["candidate_path"])
+        part = str(slide.part.partname).lstrip("/")
+        with ZipFile(source) as original, ZipFile(destination, "x") as candidate:
+            for item in original.infolist():
+                candidate.writestr(item, slide.part.blob if item.filename == part else original.read(item))
+        source = destination
+    report = _export_slide_image(source, args)
+    result = {"renderer": report["renderer"], "slide_index": args["slide_index"]}
+    if patch is not None:
+        result["patch"] = patch
+    return result
+
+
 def action_export_slide_image(args: dict) -> dict:
-    state, path = _require_path(False)
+    _, path = _require_path(False)
+    return _export_slide_image(path, args)
+
+
+def _export_slide_image(path: Path, args: dict) -> dict:
     output = Path(args["output_path"]).expanduser().resolve()
     if output.exists() and not args.get("overwrite", False):
         raise FileExistsError(f"Output exists: {output}")
@@ -2593,6 +2761,7 @@ def action_save(args: dict) -> dict:
 def action_close_presentation(args: dict) -> dict:
     if args.get("confirm") is not True:
         raise ValueError("confirm=true is required")
+    _require_desktop_sync()
     if "preview_id" in args:
         if args.get("save_changes") == "save" or args.get("output_path"):
             raise ValueError("To save edits to a WPS preview, save it in WPS before closing it.")
@@ -2671,6 +2840,7 @@ end run
 def action_quit_application(args: dict) -> dict:
     if args.get("confirm") is not True:
         raise ValueError("confirm=true is required")
+    _require_desktop_sync()
     state = _state()
     host = _presentation_host_info(args, state)
     if host["host_application"] != "powerpoint" or sys.platform != "darwin":
@@ -2801,6 +2971,12 @@ def main() -> None:
     payload = json.loads(sys.stdin.buffer.read().decode("utf-8")) if sys.argv[1] == "-" else json.loads(base64.b64decode(sys.argv[1]).decode("utf-8"))
     action = str(payload["action"])
     arguments = payload.get("arguments") or {}
+    if action == "paper_presentation":
+        sys.stdout.write(json.dumps(_paper_presentation(arguments)))
+        return
+    if action == "render_reference_copy":
+        sys.stdout.write(json.dumps(_render_reference_copy(arguments)))
+        return
     if action not in ACTIONS:
         raise ValueError(f"Unsupported macOS PowerPoint action: {action}")
     with _session_lock():

@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 
+import { configureServerSession, sessionTools, checkBackgroundTool, isolatedDirectory } from "./session-scope.mjs";
+import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline";
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
@@ -8,15 +10,18 @@ import path from "node:path";
 import { exportSource, sourceExportTool, runPythonJson } from "./source-export.mjs";
 import { pythonWith } from "./python-runtime.mjs";
 import { wordDocument, wordTools } from "./word-tools.mjs";
+import { paperTool, paperTools } from "./paper-tools.mjs";
+import { referenceTool, referenceTools } from "./reference-tools.mjs";
 import { fileURLToPath } from "node:url";
 import { checkFileArgs, atomicWrite, readImage } from "./file-access.mjs";
 import os from "node:os";
-import { drawioInstallHint, resolveDrawioExecutable } from "./drawio-path.mjs";
+import { inspectDrawioExecutable, resolveDrawioExecutable } from "./drawio-path.mjs";
 import { drawioImageValue, markerProperties, markerStyle } from "./drawio-document.mjs";
 
 const execFileAsync = promisify(execFile);
+configureServerSession();
 const SERVER_NAME = "figweft-file";
-const SERVER_VERSION = "0.1.1";
+const SERVER_VERSION = "0.2.0";
 const DRAWIO = resolveDrawioExecutable();
 const MAX_XML_BYTES = 12 * 1024 * 1024;
 const SUPPORTED_PROTOCOLS = new Set(["2024-11-05", "2025-03-26", "2025-06-18"]);
@@ -34,6 +39,8 @@ const pointSchema = {
 
 const tools = [
   ...wordTools,
+  ...referenceTools,
+  ...paperTools,
   {
     name: "drawio_measure_reference_stroke",
     description: "Estimate printed stroke width and color in a local raster reference for draw.io or slides. Choose two pixel positions along one isolated shaft, away from arrowheads and junctions. Requires Python with Pillow.",
@@ -44,7 +51,7 @@ const tools = [
   sourceExportTool("drawio_export_python", ".drawio"),
   {
     name: "drawio_status",
-    description: "Check the draw.io desktop CLI used only for post-live file validation/export/repair and explicit file-only requests. Live FigWeft construction belongs to the drawio_live_* server.",
+    description: "Locate the draw.io Desktop executable without starting it. The version is unknown when bundle metadata is unavailable. Live FigWeft construction belongs to the drawio_live_* server.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -817,7 +824,7 @@ function edgeXml(e) {
   return `        <mxCell id="${xmlEscape(e.id)}" value="${xmlEscape(e.label || "")}" style="${xmlEscape(style)}" edge="1" parent="${xmlEscape(e.parent || "1")}"${connection}>\n${geometry}\n        </mxCell>`;
 }
 
-async function buildDiagram(args) {
+async function buildDiagram(args, { includeTitle = true } = {}) {
   const canvas = { width: 1600, height: 1000, grid: true, ...(args.canvas || {}) };
   const layers = args.layers?.length ? args.layers : [];
   const layerXml = layers.map((l) => `        <mxCell id="${xmlEscape(l.id)}" value="${xmlEscape(l.name)}" parent="0" />`);
@@ -827,7 +834,7 @@ async function buildDiagram(args) {
   const titleId = "__figure_title__";
   const allIds = new Set([...(args.vertices || []).map((v) => v.id), ...(args.edges || []).map((e) => e.id), ...layers.map((l) => l.id)]);
   if (allIds.has("0") || allIds.has("1") || allIds.has(titleId)) throw new Error("Ids 0, 1, and __figure_title__ are reserved.");
-  const title = `        <mxCell id="${titleId}" value="${xmlEscape(args.title || "Scientific figure")}" style="text;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;html=1;fontSize=22;fontStyle=1;fontColor=#111827;" vertex="1" parent="1">\n          <mxGeometry x="40" y="20" width="${Math.max(200, canvas.width - 80)}" height="40" as="geometry" />\n        </mxCell>`;
+  const title = !includeTitle ? "" : `        <mxCell id="${titleId}" value="${xmlEscape(args.title || "Scientific figure")}" style="text;strokeColor=none;fillColor=none;align=center;verticalAlign=middle;whiteSpace=wrap;html=1;fontSize=22;fontStyle=1;fontColor=#111827;" vertex="1" parent="1">\n          <mxGeometry x="40" y="20" width="${Math.max(200, canvas.width - 80)}" height="40" as="geometry" />\n        </mxCell>`;
   const backgroundAttr = canvas.background ? ` background="${xmlEscape(canvas.background)}"` : "";
   return `<?xml version="1.0" encoding="UTF-8"?>\n<mxfile host="Electron" modified="${new Date().toISOString()}" version="30.3.6">\n  <diagram id="page-1" name="${xmlEscape(args.page_name || "Figure")}">\n    <mxGraphModel dx="1422" dy="762" grid="${canvas.grid ? 1 : 0}" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="${Number(canvas.width)}" pageHeight="${Number(canvas.height)}" math="0" shadow="0"${backgroundAttr}>\n      <root>\n        <mxCell id="0" />\n        <mxCell id="1" parent="0" />\n${layerXml.join("\n")}${layerXml.length ? "\n" : ""}${title}\n${vertices.join("\n")}\n${edges.join("\n")}\n      </root>\n    </mxGraphModel>\n  </diagram>\n</mxfile>\n`;
 }
@@ -871,13 +878,14 @@ async function createTraceDocument(args) {
   };
 }
 
+// Only a non-first-page render needs the CLI version to select the page numbering.
 async function drawioVersion() {
-  try {
-    const { stdout, stderr } = await execFileAsync(DRAWIO.executable, ["--version"], { timeout: 15000, windowsHide: true });
-    return { available: true, path: DRAWIO.executable, detection: DRAWIO.source, version: (stdout.trim() || stderr.trim()).split("\n")[0] || "unknown" };
-  } catch (error) {
-    return { available: false, path: DRAWIO.executable, detection: DRAWIO.source, error: `${error.message}. ${drawioInstallHint()}` };
-  }
+  if (isolatedDirectory()) throw new Error("Desktop version checks are unavailable in an isolated session.");
+  const status = await inspectDrawioExecutable(DRAWIO);
+  if (!status.available) throw new Error(status.error);
+  if (/\d+\.\d+\.\d+/.test(status.version)) return status;
+  const { stdout, stderr } = await execFileAsync(status.path, ["--version"], { timeout: 15000, windowsHide: true });
+  return { ...status, version: (stdout.trim() || stderr.trim()).split("\n")[0] || "unknown" };
 }
 
 function defaultExportPath(input, format, embed) {
@@ -895,6 +903,7 @@ async function repairPng(filePath) {
 }
 
 async function exportDiagram(args) {
+  if (isolatedDirectory()) throw new Error("Use a pre-rendered image for isolated draw.io comparisons.");
   const input = normalizeOutputPath(args.input_path);
   await fs.access(input);
   const format = args.format;
@@ -930,8 +939,16 @@ async function exportDiagram(args) {
   }
 }
 
-async function handleTool(name, args = {}) {
+async function handleTool(name, args = {}, requestId) {
+  checkBackgroundTool(name, args);
   if (name === "word_inspect" || name === "word_edit") return wordDocument(name.slice(5), args);
+  if (paperTools.some(tool => tool.name === name)) {
+    const sample=canSample ? params=>requestSample(params,requestId) : undefined;
+    return paperTool(name, args, { normalizeOutputPath, buildDiagram, writeValidatedXml, xmlEscape, sample });
+  }
+  if (referenceTools.some(tool => tool.name === name)) {
+    return referenceTool(name, args, { normalizeOutputPath, inspectXml, patchDiagramXml, writeValidatedXml, exportDiagram, drawioVersion });
+  }
   if (name === "drawio_measure_reference_stroke") {
     const script = fileURLToPath(new URL("./measure_stroke.py", import.meta.url));
     const python = await pythonWith("PIL", "Raster stroke measurement requires Python with Pillow.");
@@ -941,7 +958,7 @@ async function handleTool(name, args = {}) {
   switch (name) {
     case "drawio_status":
       return {
-        ...(await drawioVersion()),
+        ...(await inspectDrawioExecutable(DRAWIO)),
         server_version: SERVER_VERSION,
         server_role: "post-live-file-utilities",
         live_construction_server: "figweft-drawio",
@@ -1007,7 +1024,13 @@ async function handleTool(name, args = {}) {
     }
     case "drawio_update_cells": {
       const input = normalizeOutputPath(args.input_path);
-      const output = normalizeOutputPath(args.output_path || input);
+      const isolated = isolatedDirectory();
+      const copy = isolated && !args.output_path
+        ? path.join(isolated, path.basename(input, path.extname(input)) + "-" + randomUUID() + ".drawio")
+        : null;
+      const output = normalizeOutputPath(args.output_path || copy || input);
+      if (isolated && output === input) throw new Error("Choose a separate .drawio output in an isolated session.");
+      if (copy) await checkFileArgs({ output_path: output });
       const xml = await fs.readFile(input, "utf8");
       const updated = patchDiagramXml(xml, args.patches);
       const overwrite = output === input ? true : Boolean(args.overwrite);
@@ -1028,23 +1051,45 @@ async function handleTool(name, args = {}) {
   }
 }
 
+// Calls are serialized per stdio session. A model response must bypass that
+// queue because the current tools/call is waiting for it.
+let canSample=false, pendingSample;
+async function requestSample(params,requestId) {
+  if (rl.closed) throw new Error("The sampling client disconnected.");
+  const id="figure-"+randomUUID();
+  let timer;
+  try {
+    return await new Promise((resolve,reject)=>{
+      pendingSample={id,requestId,resolve,reject};
+      timer=setTimeout(()=>reject(new Error("The client model did not respond in time.")),180000);
+      process.stdout.write(JSON.stringify({jsonrpc:"2.0",id,method:"sampling/createMessage",params})+"\n");
+    });
+  } finally {
+    clearTimeout(timer);
+    pendingSample=undefined;
+  }
+}
+
 async function handleMessage(message) {
   const { id, method, params } = message;
   if (method === "initialize") {
+    canSample=Boolean(params?.capabilities?.sampling);
     const requested = params?.protocolVersion;
     const protocolVersion = SUPPORTED_PROTOCOLS.has(requested) ? requested : "2025-06-18";
     return rpcResult(id, {
       protocolVersion,
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: SERVER_NAME, version: SERVER_VERSION },
-      instructions: "This service edits native Word and WPS Writer DOCX files with word_inspect and word_edit. For draw.io work, first use drawio_live_get_capabilities and construct every region visibly with drawio_live_* tools, including local screenshot/correction gates. Use the draw.io file utilities after live cells exist to validate, inspect, export, or repair a saved snapshot, unless the user explicitly requested a non-live file-only workflow. drawio_create_diagram and drawio_write_xml require a declared workflow_context. Never rasterize reconstructable text, shapes, arrows, tables, charts, axes, or legends; every deliverable image cell must be one atomic irreducible raster unit with a specific reason, tight-source/crop audit, contains_reconstructable_content=false, and a decomposition note. Inline HTML/SVG images are rejected because their source and crop cannot be audited. A trace reference overlay is analysis-only and must not remain in the final deliverable.",
+      instructions: process.env.FIGWEFT_ISOLATED_SESSION
+        ? "Use only file tools for background work. Use paper_brief to design a paper figure, paper_extract to inspect evidence and paper_audit then paper_architecture with the same design, drawio_update_cells for local edits and word_edit for DOCX. Keep original files intact and save to a new path. Do not open a desktop application."
+        : "This service edits native Word and WPS Writer DOCX files with word_inspect and word_edit. For a new paper figure, use paper_brief and paper_extract. Choose your own composition and palette. Submit the same design to paper_audit and paper_architecture. Inspect any unresolved edges against the cited text. For explicitly requested live draw.io work or live reconstruction, first use drawio_live_get_capabilities and construct every region visibly with drawio_live_* tools, including local screenshot/correction gates. Use the draw.io file utilities after live cells exist to validate, inspect, export, or repair a saved snapshot, unless the user explicitly requested a non-live file-only workflow. drawio_create_diagram and drawio_write_xml require a declared workflow_context. Never rasterize reconstructable text, shapes, arrows, tables, charts, axes, or legends; every deliverable image cell must be one atomic irreducible raster unit with a specific reason, tight-source/crop audit, contains_reconstructable_content=false, and a decomposition note. Inline HTML/SVG images are rejected because their source and crop cannot be audited. A trace reference overlay is analysis-only and must not remain in the final deliverable.",
     });
   }
   if (method === "ping") return rpcResult(id, {});
-  if (method === "tools/list") return rpcResult(id, { tools });
+  if (method === "tools/list") return rpcResult(id, { tools: sessionTools(tools) });
   if (method === "tools/call") {
     try {
-      const value = await handleTool(params?.name, await checkFileArgs(params?.arguments || {}));
+      const value = await handleTool(params?.name, await checkFileArgs(params?.arguments || {}),id);
       return rpcResult(id, toolResult(value));
     } catch (error) {
       return rpcResult(id, toolResult({ error: error.message, tool: params?.name }, true));
@@ -1054,26 +1099,39 @@ async function handleMessage(message) {
   return rpcError(id, -32601, `Method not found: ${method}`);
 }
 
-async function processInputLine(line) {
-  if (!line.trim()) return;
-  let message;
-  try {
-    message = JSON.parse(line);
-  } catch (error) {
-    process.stdout.write(`${JSON.stringify(rpcError(null, -32700, "Parse error", error.message))}\n`);
-    return;
-  }
+async function processInputLine(message) {
   try {
     const response = await handleMessage(message);
     if (response) process.stdout.write(`${JSON.stringify(response)}\n`);
   } catch (error) {
-    process.stdout.write(`${JSON.stringify(rpcError(message.id, -32603, "Internal error", error.message))}\n`);
+    process.stdout.write(`${JSON.stringify(rpcError(message?.id, -32603, "Internal error", error.message))}\n`);
   }
 }
 
 const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
 let requestQueue = Promise.resolve();
-rl.on("line", (line) => {
+rl.on("close",()=>pendingSample?.reject(new Error("The sampling client disconnected.")));
+rl.on("line", (raw) => {
+  if (!raw.trim()) return;
+  let line;
+  try {
+    line = JSON.parse(raw);
+  } catch (error) {
+    process.stdout.write(`${JSON.stringify(rpcError(null, -32700, "Parse error", error.message))}\n`);
+    return;
+  }
+  if (line && typeof line==="object" && !line.method && ("result" in line || "error" in line)) {
+    if (pendingSample && line.id===pendingSample.id) {
+      if (line.error) pendingSample.reject(new Error("Client declined or failed sampling."));
+      else pendingSample.resolve(line.result);
+    }
+    return;
+  }
+  if (pendingSample && line?.method==="notifications/cancelled" && line.params?.requestId===pendingSample.requestId) {
+    pendingSample.reject(new Error("Sampling cancelled."));
+    return;
+  }
+  if (line?.method==="ping") return void processInputLine(line);
   requestQueue = requestQueue.then(() => processInputLine(line)).catch((error) => {
     process.stderr.write(`[${SERVER_NAME}] request queue error: ${error.stack || error.message}\n`);
   });

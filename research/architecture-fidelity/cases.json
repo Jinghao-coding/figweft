@@ -1,0 +1,284 @@
+[
+  {
+    "id": "mapreduce",
+    "title": "MapReduce: Simplified Data Processing on Large Clusters",
+    "venue": "OSDI 2004",
+    "url": "https://www.usenix.org/legacy/events/osdi04/tech/full_papers/dean/dean.pdf",
+    "section": "3.1 Execution Overview, steps 4–5",
+    "anchor": "forwarding these locations to the reduce workers",
+    "facts": [
+      {
+        "source": "Master",
+        "target": "Reduce worker",
+        "payload": "partition locations",
+        "when": ""
+      },
+      {
+        "source": "Map worker",
+        "target": "Reduce worker",
+        "payload": "intermediate data",
+        "when": ""
+      }
+    ],
+    "note": "按数据方向画边。主节点把分区位置告知 Reduce 工作节点。后者通过 RPC 从 Map 工作节点的本地磁盘读取中间数据。省略 RPC 请求方向。",
+    "pages": [
+      4
+    ],
+    "sha256": "9cfef3ef1b8fe1a1b66c7221f56c2eeca0b15d6608ea68b0c85a38bfbffd8ce5",
+    "type": "payload"
+  },
+  {
+    "id": "gfs",
+    "title": "The Google File System",
+    "venue": "SOSP 2003",
+    "url": "https://storage.googleapis.com/gweb-research2023-media/pubtools/4446.pdf",
+    "section": "2.4 Single Master, Fig. 1",
+    "anchor": "The master replies with the corresponding",
+    "facts": [
+      {
+        "source": "Client",
+        "target": "Master",
+        "payload": "filename and chunk index",
+        "when": ""
+      },
+      {
+        "source": "Client",
+        "target": "Chunkserver",
+        "payload": "handle and byte range",
+        "when": ""
+      }
+    ],
+    "note": "只考察首次读取时的两次请求。向主节点查询时给出文件名和块索引，向选中的副本请求数据时给出块句柄和字节范围。",
+    "pages": [
+      3
+    ],
+    "sha256": "108ced8f084131ae6241b2c43c0b8f8bee01a8427c2527cbc204c87f1fdfce33",
+    "type": "payload"
+  },
+  {
+    "id": "ray",
+    "title": "Ray: A Distributed Framework for Emerging AI Applications",
+    "venue": "OSDI 2018",
+    "url": "https://www.usenix.org/system/files/osdi18-moritz.pdf",
+    "section": "§4.2.2 Bottom-Up Distributed Scheduler; §4.2.4 Implementation",
+    "anchor": "unless the node is overloaded",
+    "facts": [
+      {
+        "source": "Local scheduler",
+        "target": "Local worker",
+        "payload": "tasks",
+        "when": "the local queue is at or below the threshold"
+      },
+      {
+        "source": "Local scheduler",
+        "target": "Global scheduler",
+        "payload": "tasks",
+        "when": "the local queue is above the threshold"
+      }
+    ],
+    "note": "固定本地资源满足任务要求、输入已就绪，考察最初的调度决策。本地队列未超阈值时留在本地调度，超出阈值时转给全局调度器。全局接手不等于必然异地执行。第 7 页给出阈值判定，第 8 页说明向工作进程派发。",
+    "pages": [
+      7,
+      8
+    ],
+    "sha256": "066fecee9604ca232b5fbaeaa7dd260c88149a1be6dd4357ef16705986b99290",
+    "type": "condition"
+  },
+  {
+    "id": "distserve",
+    "title": "DistServe: Disaggregating Prefill and Decoding for Goodput-optimized Large Language Model Serving",
+    "venue": "OSDI 2024",
+    "url": "https://www.usenix.org/system/files/osdi24-zhong-yinmin.pdf",
+    "section": "§4.3 Online scheduling, Fig. 6",
+    "anchor": "the prefill instance with the shortest queue",
+    "facts": [
+      {
+        "source": "Centralized controller",
+        "target": "Prefill instance",
+        "payload": "requests",
+        "when": "new requests arrive"
+      },
+      {
+        "source": "Centralized controller",
+        "target": "Decoding instance",
+        "payload": "requests",
+        "when": "prefill completes"
+      }
+    ],
+    "note": "针对仍需生成后续 token 的请求，控制器先将到达请求派给队列最短的预填充实例，预填充后再派给负载最低的解码实例。此处只描述调度顺序，KV 缓存由解码实例按需拉取。",
+    "pages": [
+      9
+    ],
+    "sha256": "bb03e59d6ec6550015901f3f78d7e68f5a07cad8ccacb12f72835a8b667341c1",
+    "type": "phase"
+  },
+  {
+    "id": "orca",
+    "title": "Orca: A Distributed Serving System for Transformer-Based Generative Models",
+    "venue": "OSDI 2022",
+    "url": "https://www.usenix.org/system/files/osdi22-yu.pdf",
+    "section": "§4.1 Distributed Architecture, Fig. 7",
+    "anchor": "tokens back to the engine master",
+    "facts": [
+      {
+        "source": "Worker1 controller",
+        "target": "Worker2 controller",
+        "payload": "control messages",
+        "when": ""
+      },
+      {
+        "source": "Worker2 controller",
+        "target": "Engine master",
+        "payload": "output tokens",
+        "when": ""
+      }
+    ],
+    "note": "在图 7 的两级流水线中，第一个工作进程的控制器将控制消息转给第二个控制器，无需等待本地 GPU 核函数完成。最后一个控制器等待 GPU 核函数完成，取回各请求的输出 token 并发回引擎主进程。",
+    "pages": [
+      8
+    ],
+    "sha256": "b8038438ad8ff99bb131c1a6e16f7df10cf2f962aeb1bf4f1c00cc37e70658ca",
+    "type": "payload"
+  },
+  {
+    "id": "memcache",
+    "title": "Scaling Memcache at Facebook",
+    "venue": "NSDI 2013",
+    "url": "https://www.usenix.org/system/files/conference/nsdi13/nsdi13-final170_update.pdf",
+    "section": "2 Overview, Query cache, Figure 1",
+    "anchor": "the value from memcache by providing",
+    "facts": [
+      {
+        "source": "Web server",
+        "target": "Cached value reuse",
+        "payload": "triggers",
+        "when": "the key lookup hits"
+      },
+      {
+        "source": "Web server",
+        "target": "Database query",
+        "payload": "triggers",
+        "when": "the key lookup misses"
+      }
+    ],
+    "note": "讨论普通的数据库后端读取，针对一次成功完成的缓存查询分支建模。Web 服务器先按键查缓存，命中后使用缓存值，未命中则查询数据库并回填。图中两条边指向查询后的动作，不表示只有命中时才访问缓存。未命中后的数据库读取见第 2 节与图 1，命中动作由缓存语义归纳。排除其他后端、故障、租约和写路径。",
+    "pages": [
+      2
+    ],
+    "sha256": "d9d788538f999a0320da8f115edc3d4cf8f39aacbd6d8fe0ed9fedf82b395647",
+    "type": "condition"
+  },
+  {
+    "id": "raft",
+    "title": "In Search of an Understandable Consensus Algorithm",
+    "venue": "USENIX ATC 2014",
+    "url": "https://files.usenix.org/s3fs-public/cdn/atc14-paper-ongaro.pdf",
+    "section": "5.2 Leader election",
+    "anchor": "A candidate wins an election",
+    "facts": [
+      {
+        "source": "Candidate",
+        "target": "Leader",
+        "payload": "becomes",
+        "when": "a current-term majority votes for it"
+      },
+      {
+        "source": "Candidate",
+        "target": "Follower",
+        "payload": "becomes",
+        "when": "AppendEntries has an equal or newer term"
+      }
+    ],
+    "note": "仅考察候选者正在等待选票时的两种事件。获得集群全体服务器在本任期内的过半选票，则成为领导者。若先收到任期不低于自身当前任期的领导者 AppendEntries，则退回跟随者。两条边表示状态转换，不穷举分票超时重选或拒绝过期 RPC 等情况。",
+    "pages": [
+      7
+    ],
+    "sha256": "e6345fcba31cbc747ab41755aa62654859c4403dbb687da0021079f78181a7b5",
+    "type": "condition"
+  },
+  {
+    "id": "vllm",
+    "title": "Efficient Memory Management for Large Language Model Serving with PagedAttention",
+    "venue": "SOSP 2023",
+    "url": "https://arxiv.org/pdf/2309.06180",
+    "section": "4.4 Application to Other Decoding Scenarios, Fig. 8",
+    "anchor": "vLLM recognizes that the reference count",
+    "facts": [
+      {
+        "source": "vLLM",
+        "target": "New block",
+        "payload": "KV entries",
+        "when": "the reference count exceeds one"
+      },
+      {
+        "source": "vLLM",
+        "target": "Original block",
+        "payload": "KV entries",
+        "when": "the reference count equals one"
+      }
+    ],
+    "note": "图 8 的并行采样在仍有空位的末块追加 KV。引用计数大于 1 时先分配新块并复制已有内容，当前序列写新块。只剩一个引用时，另一序列直接写原块。箭头表示本次追加的目标。",
+    "pages": [
+      7
+    ],
+    "sha256": "55b3b324d779a67c59dac2519445e3b07c14e6ff5c656fadb47a3d7b5997469e",
+    "type": "condition"
+  },
+  {
+    "id": "clockwork",
+    "title": "Serving DNNs like Clockwork: Performance Predictability from the Bottom Up",
+    "venue": "OSDI 2020",
+    "url": "https://www.usenix.org/system/files/osdi20-gujarati.pdf",
+    "section": "5.2 DNN Workers",
+    "anchor": "acquire pages from the PageCache",
+    "facts": [
+      {
+        "source": "LOAD",
+        "target": "Weight copy",
+        "payload": "triggers",
+        "when": "page allocation succeeds"
+      },
+      {
+        "source": "LOAD",
+        "target": "Load abort",
+        "payload": "triggers",
+        "when": "no pages are available"
+      }
+    ],
+    "note": "只考察工作节点执行 LOAD 时的分支。成功取得缓存页后复制模型权重，没有可用页则中止这次 LOAD。箭头表示操作转移，control 不代表额外的网络消息。",
+    "pages": [
+      9
+    ],
+    "sha256": "31e12ad02b25dfc0296bbaa577c4dd46cee8bf3ae4e4db51aaa5d557a794abfb",
+    "type": "condition"
+  },
+  {
+    "id": "switch",
+    "title": "Switch Transformers: Scaling to Trillion Parameter Models with Simple and Efficient Sparsity",
+    "venue": "JMLR 2022",
+    "url": "https://www.jmlr.org/papers/volume23/21-0998/21-0998.pdf",
+    "section": "2.2 Efficient Sparse Routing, Fig. 3",
+    "anchor": "directly to the next layer through",
+    "facts": [
+      {
+        "source": "Switch layer",
+        "target": "Selected expert",
+        "payload": "token representation",
+        "when": "expert capacity is available"
+      },
+      {
+        "source": "Switch layer",
+        "target": "Residual bypass",
+        "payload": "token representation",
+        "when": "expert capacity is exhausted"
+      }
+    ],
+    "note": "图 3 和第 2.2 节讨论按最高路由概率选择单个专家后的容量限制。容量内的 token 由专家计算，溢出的 token 跳过专家，仅经残差连接传到下一层。Residual bypass 表示跳过专家，不表示正常 token 没有残差连接。",
+    "pages": [
+      5,
+      6
+    ],
+    "sha256": "8831edca732dd939854957b4b1a493fa553e7b43dd431a5d4fee15493bba6e3e",
+    "type": "condition"
+  }
+]
